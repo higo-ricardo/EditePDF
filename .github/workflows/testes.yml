@@ -1,0 +1,115 @@
+# Continuous Integration do EditePDF.
+#
+# Cada push roda a suíte. Os jobs são separados de propósito:
+#
+#   pdf        camada de PDF, sem interface. É a parte que mais protege
+#              contra regressão de geometria — a matriz de rotação e a
+#              inversão do eixo Y vivem aqui.
+#   interface  janela real do Tk. Pode falhar no runner, que roda sem
+#              desktop interativo; está como continue-on-error até
+#              confirmarmos. Se passar de forma confiável, tire a marca.
+#   pacote     gera o .exe e guarda como artefato. Pega erro de
+#              empacotamento no commit, e não na hora de instalar.
+
+name: testes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Um push na branch cancela a execução anterior dela: não adianta testar
+# duas versões do mesmo código ao mesmo tempo.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pdf:
+    name: camada de PDF
+    runs-on: windows-latest
+    # Esta é a parte que mais protege contra regressão de geometria: a
+    # matriz de rotação e a inversão do eixo Y moram aqui.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Instalar dependências
+        run: python -m pip install -r requirements.txt
+
+      - name: Gerar os PDFs de teste
+        run: python testes/criar_pdf_teste.py
+
+      - name: Testar a camada de PDF
+        run: python testes/testar_documento.py
+
+  interface:
+    name: interface
+    runs-on: windows-latest
+    # while o runner headless nao abro a janela de forma confiavel, um
+    # falha aqui nao bloqueia o merge. See testes/testar_interface.py.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install pillow
+
+      - name: Testar a janela
+        run: python testes/testar_interface.py
+
+      - name: Guardar as capturas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas-de-tela
+          path: testes/captura_*.png
+          if-no-files-found: ignore
+
+  pacote:
+    name: empacotamento
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller
+
+      - name: Gerar o .exe
+        run: python -m PyInstaller EditePDF.spec --noconfirm --clean
+
+      - name: Conferir o resultado
+        shell: pwsh
+        run: |
+          $exe = "dist/EditePDF.exe"
+          if (-not (Test-Path $exe)) { throw "dist/EditePDF.exe nao foi gerado" }
+          $mb = [math]::Round((Get-Item $exe).Length / 1MB, 2)
+          Write-Host "EditePDF.exe gerado com $mb MB"
+          # Se o motor do PDFium nao entrar, o .exe abre e falha ao abrir
+          # um PDF — erro so visivel em tempo de execucao. Checar aqui.
+          $temPdfium = (Get-ChildItem build -Recurse -Filter pdfium.dll -ErrorAction SilentlyContinue).Count
+          if ($temPdfium -eq 0) { throw "pdfium.dll nao foi embutido no pacote" }
+          Write-Host "pdfium.dll presente no pacote"
+
+      - name: Guardar o executavel
+        uses: actions/upload-artifact@v4
+        with:
+          name: EditePDF-win64
+          path: dist/EditePDF.exe
+          if-no-files-found: error

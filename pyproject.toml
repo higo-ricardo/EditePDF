@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "editepdf"
+version = "0.1.0"
+description = "Leitor e editor de PDF para Windows, em Python + Tkinter"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "[RAZÃO SOCIAL DO TITULAR]" }]
+keywords = ["pdf", "leitor", "visualizador", "tkinter", "windows"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: End Users/Desktop",
+    "Natural Language :: Portuguese (Brazilian)",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Topic :: Office/Business",
+    "Topic :: Utilities",
+]
+
+# Note o SDK: o motor PDFium é AGPL ou licença comercial da Artifex. Quem usa
+# PyMuPDF precisa estar ciente disso — o EditePDF usa pypdfium2 justamente
+# para evitar a questão.
+dependencies = [
+    "pypdfium2>=4.30",
+    "Pillow>=10.0",
+]
+
+[project.optional-dependencies]
+# Só para gerar os arquivos de teste. O PDF protegido é versionado e não
+# precisa de nada disso para ser aberto.
+dev = ["pyinstaller>=6.0"]
+
+[project.urls]
+Homepage = "[URL DO SITE]"
+Source = "[URL DO REPOSITÓRIO]"
+
+[project.gui-scripts]
+editepdf = "editepdf.app:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

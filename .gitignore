@@ -1,0 +1,139 @@
+# .gitignore — EditePDF
+#
+# Regras específicas deste projeto. O motivo de cada bloco está escrito,
+# porque um .gitignore sem explicação acaba contrariado sem ninguém saber por quê.
+#
+# Depois de editar este arquivo em um repositório que já tem histórico, arquivos
+# já rastreados continuam versionados. Para desregistrar o que já entrou:
+#     git rm -r --cached . && git add . && git commit -m "Ignora artefatos"
+
+# --------------------------------------------------------------------------- #
+# Bytecode do Python
+# --------------------------------------------------------------------------- #
+# Artefato derivado: o Python recompila sozinho quando o .py muda. Versionar
+# só traz três problemas — conflito de merge insolucionável (o git compara
+# binário), incompatibilidade entre versões do Python (o nome carrega a marca
+# cpython-314) e inchaço de repositório.
+
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# PyInstaller empacota os módulos em .pyc; o cache local também serve de
+# relatório de vazamento, então fica fora dos backups.
+*.bak
+*.orig
+
+# --------------------------------------------------------------------------- #
+# Empacotamento
+# --------------------------------------------------------------------------- #
+# Saída do PyInstaller e do setuptools. Tudo aqui é reproduzível a partir do
+# fonte; nada disso deve entrar no histórico.
+#
+# Atenção: o arquivo EditePDF.spec NÃO é ignorado de propósito. Ele é a receita
+# do build — o equivalente a um Makefile — e é a única documentação de como o
+# .exe é montado. Versionar receita de build é o certo; versionar a saída,
+# não.
+
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# Instalador, se um dia for gerado
+*.msi
+*.msix
+*.appx
+*.msixbundle
+
+# --------------------------------------------------------------------------- #
+# Ambientes virtuais
+# --------------------------------------------------------------------------- #
+# Uma pasta inteira de dependências não pertence ao histórico. requirements.txt
+# já diz o que instalar.
+
+.venv/
+venv/
+env/
+ENV/
+.python-version
+
+# --------------------------------------------------------------------------- #
+# Cache de ferramentas
+# --------------------------------------------------------------------------- #
+# A suíte usa um executor próprio (testes/criar_pdf_teste.py e testar_*.py), mas
+# estas entradas vêm caso pytest, ruff ou mypy sejam adotados depois.
+
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.dmypy.json
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.tox/
+.nox/
+
+# --------------------------------------------------------------------------- #
+# Editores e IDE
+# --------------------------------------------------------------------------- #
+
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.sublime-workspace
+
+# --------------------------------------------------------------------------- #
+# Sistema operacional
+# --------------------------------------------------------------------------- #
+
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# --------------------------------------------------------------------------- #
+# Segredos e configuração local
+# --------------------------------------------------------------------------- #
+# O EditePDF guarda preferências em %APPDATA%/EditePDF, fora do repositório.
+# Estas linhas cobrem o caso de alguém criar um override local com chave de
+# licença, servidor ou URL de telemetria futura.
+
+.env
+.env.*
+!.env.example
+*.local
+*.local.json
+
+# --------------------------------------------------------------------------- #
+# Log e temporarios
+# --------------------------------------------------------------------------- #
+
+*.log
+*.tmp
+*.bak
+Thumbs.db
+~$*
+
+# --------------------------------------------------------------------------- #
+# Versionados de proposito — NÃO adicionar aqui
+# --------------------------------------------------------------------------- #
+# tests/protegido.pdf          página com senha que os testes abrem. Não é
+#                              regenerável (ver o docstring de
+#                              criar_pdf_teste.py: cifrar exigiria implementar
+#                              o esquema de segurança da ISO 32000-1, e o
+#                              PDFium não lia o que gerávamos).
+# tests/exemplo.pdf            fixture de 32 KB, regenerável por
+#                              criar_pdf_teste.py, mas versionada para que a
+#                              suíte rode sem etapa de build.
+# testes/captura_*.png         o README embute essas imagens; ignorá-las
+#                              quebraria o README no GitHub.
+# licenses/                    texto de licença dos componentes de terceiros;
+#                              obrigatório em qualquer distribuição.
+# testes/pdf_escrita.py        gerador do fixture, em Python puro.

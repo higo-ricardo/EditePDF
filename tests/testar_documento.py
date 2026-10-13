@@ -1,8 +1,8 @@
 """Testes rápidos da camada de acesso ao PDF (sem interface gráfica).
 
-Uso:  python testes/testar_documento.py
+Uso:  python tests/testar_documento.py
 
-Rode antes ``python testes/criar_pdf_teste.py``, que gera os arquivos usados
+Rode antes ``python tests/criar_pdf_teste.py``, que gera os arquivos usados
 aqui. Nada nesta suíte depende de biblioteca externa: os fixtures são
 escritos pelo próprio ``pdf_escrita``.
 """

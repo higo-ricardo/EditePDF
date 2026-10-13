@@ -4,7 +4,7 @@ Um leitor e editor de PDF para Windows, feito em **Python + Tkinter**, com naveg
 busca de texto e seleção/cópia. Abre qualquer arquivo `.pdf`, inclusive os
 protegidos por senha, e retoma de onde você parou na última sessão.
 
-![Janela principal](testes/captura_inicial.png)
+![Janela principal](tests/captura_inicial.png)
 
 ## O que ele faz
 
@@ -20,7 +20,7 @@ protegidos por senha, e retoma de onde você parou na última sessão.
 - Opções de ignorar maiúsculas e de casar palavra inteira
 - Funciona inclusive em páginas giradas
 
-![Busca](testes/captura_busca.png)
+![Busca](tests/captura_busca.png)
 
 **Seleção e cópia**
 - Arraste com o mouse para selecionar um trecho: a cópia é automática
@@ -28,7 +28,7 @@ protegidos por senha, e retoma de onde você parou na última sessão.
 - `Ctrl+A` seleciona a página, `Ctrl+C` copia, `Ctrl+V` mostra o texto no lugar
 - Quebras de linha e hifenização de fim de linha são respeitadas na cópia
 
-![Seleção](testes/captura_selecao.png)
+![Seleção](tests/captura_selecao.png)
 
 **Zoom**
 - `Ctrl+` / `Ctrl+-`, `Ctrl+0` (ajustar à largura), `Ctrl+1` (página inteira),
@@ -121,7 +121,7 @@ src/editepdf/
   dialogo.py                senha, ir para página, lista de atalhos
   dica.py                   dicas dos botões
   tema.py                   cores e espaçamentos
-testes/
+tests/
   criar_pdf_teste.py        gera o exemplo.pdf (13 páginas, uma girada)
   pdf_escrita.py            escritor de PDF em Python puro
   protegido.pdf             página com senha (versionada, não gerada)
@@ -160,16 +160,16 @@ papel em branco.
 ## Testes
 
 ```bash
-python testes/criar_pdf_teste.py    # gera o exemplo.pdf e confere os dois
-python testes/testar_documento.py   # camada de PDF (sem interface)
-python testes/testar_interface.py   # janela inteira, com capturas de tela
+python tests/criar_pdf_teste.py    # gera o exemplo.pdf e confere os dois
+python tests/testar_documento.py   # camada de PDF (sem interface)
+python tests/testar_interface.py   # janela inteira, com capturas de tela
 ```
 
 Os testes de interface abrem a janela de verdade, simulam navegação, zoom,
 seleção, busca e retomada de leitura, e salvam as imagens da tela em
-`testes/captura_*.png` — úteis para conferir o resultado a olho.
+`tests/captura_*.png` — úteis para conferir o resultado a olho.
 
-**Os PDFs de teste são escritos do zero**, por `testes/pdf_escrita.py`, usando
+**Os PDFs de teste são escritos do zero**, por `tests/pdf_escrita.py`, usando
 só a biblioteca padrão: o PDFium lê PDF, mas não escreve, e assim nenhum
 arquivo de teste depende de biblioteca externa. O gerador usa as larguras
 oficiais AFM das fontes base-14, para a quebra de linha sair igual à de um

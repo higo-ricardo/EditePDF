@@ -1,6 +1,6 @@
 """Teste de ponta a ponta da interface: abre a janela, simula o uso e captura a tela.
 
-Uso:  python testes/testar_interface.py
+Uso:  python tests/testar_interface.py
 """
 
 import ctypes

@@ -1,6 +1,6 @@
 """Gera o PDF de exemplo usado pelos testes.
 
-Uso:  python testes/criar_pdf_teste.py
+Uso:  python tests/criar_pdf_teste.py
 
 ``exemplo.pdf`` é montado pelo ``pdf_escrita``, em Python puro: o PDFium lê
 PDF, mas não escreve, e assim o arquivo de teste não depende de biblioteca

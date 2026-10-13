@@ -63,7 +63,7 @@ ENV/
 # --------------------------------------------------------------------------- #
 # Cache de ferramentas
 # --------------------------------------------------------------------------- #
-# A suíte usa um executor próprio (testes/criar_pdf_teste.py e testar_*.py), mas
+# A suíte usa um executor próprio (tests/criar_pdf_teste.py e testar_*.py), mas
 # estas entradas vêm caso pytest, ruff ou mypy sejam adotados depois.
 
 .pytest_cache/
@@ -132,8 +132,8 @@ Thumbs.db
 # tests/exemplo.pdf            fixture de 32 KB, regenerável por
 #                              criar_pdf_teste.py, mas versionada para que a
 #                              suíte rode sem etapa de build.
-# testes/captura_*.png         o README embute essas imagens; ignorá-las
+# tests/captura_*.png         o README embute essas imagens; ignorá-las
 #                              quebraria o README no GitHub.
 # licenses/                    texto de licença dos componentes de terceiros;
 #                              obrigatório em qualquer distribuição.
-# testes/pdf_escrita.py        gerador do fixture, em Python puro.
+# tests/pdf_escrita.py        gerador do fixture, em Python puro.

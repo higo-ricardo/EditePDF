@@ -1,0 +1,41 @@
+# .gitattributes — como o git deve tratar cada tipo de arquivo.
+#
+# Existe por causa de dois motivos:
+#
+# 1. Binarios nao podem ser convertidos. Com core.autocrlf=true (o padrao
+#    neste Windows), o git tenta trocar LF por CRLF em qualquer arquivo que
+#    ele ache que e texto. Um PDF tem bytes que parecem linha de texto, e
+#    se o git o classificar errado o fixture gravado fica corrompido — o
+#    sintoma aparece so no checkout, longe de onde foi commitado.
+#
+# 2. Um .bat com fim de linha LF puro falha no Windows. Foi exatamente o que
+#    aconteceu com executar.bat antes deste arquivo existir.
+
+# Padrao: o git detecta texto sozinho e guarda no repositorio com LF.
+* text=auto
+
+# --- binarios: nunca tocar ------------------------------------------- #
+# Os fixtures de teste e as capturas do README entram aqui. Um byte a menos
+# ou a mais e o arquivo deixa de abrir.
+*.pdf binary
+*.png binary
+*.ico binary
+*.dll binary
+
+# --- textos que exigem LF (interpretados por ferramentas) ------------- #
+*.py   text eol=lf
+*.md   text eol=lf
+*.toml text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+*.spec text eol=lf
+
+# --- Windows: CRLF obrigatorio --------------------------------------- #
+# O cmd.exe le .bat com LF puro de forma imprevisivel.
+*.bat text eol=crlf
+
+# --- textos juridicos: preservacao exata ------------------------------ #
+# As licencas de terceiros sao copia de documentos publicados. Nenhuma
+# conversao deve ser aplicada nelas.
+licenses/*.txt -text
+LICENSE -text

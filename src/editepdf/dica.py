@@ -26,7 +26,14 @@ class Dica:
 
     def _mostrar(self, widget: tk.Widget, texto: str) -> None:
         self._id = None
-        if not widget.winfo_exists():
+        # Este callback chega 600 ms depois do mouse passar pelo botão. Se a
+        # janela fechou nesse meio-tempo, a aplicação inteira já foi
+        # destruída e qualquer winfo_* levanta TclError — o guard antigo
+        # cobria só o widget, não a aplicação.
+        try:
+            if not widget.winfo_exists():
+                return
+        except tk.TclError:
             return
 
         janela = tk.Toplevel(self._raiz)
@@ -38,10 +45,27 @@ class Dica:
             font=("Segoe UI", 8),
         ).pack()
 
-        x = widget.winfo_rootx() + 12
-        y = widget.winfo_rooty() + widget.winfo_height() + 6
+        try:
+            x = widget.winfo_rootx() + 12
+            y = widget.winfo_rooty() + widget.winfo_height() + 6
+        except tk.TclError:
+            # A janela sumiu entre o guard acima e aqui.
+            janela.destroy()
+            return
         janela.geometry(f"+{x}+{y}")
         self._janela = janela
+
+    def cancelar_pendencias(self) -> None:
+        """Cancela o tooltip agendado, se houver.
+
+        Chamado pela janela antes de se destruir: um ``after`` de 600 ms que
+        sobra vivo vira um callback disparando contra uma aplicação que já
+        não existe.
+        """
+        try:
+            self._esconder()
+        except tk.TclError:
+            self._id = None
 
     def _esconder(self) -> None:
         if self._id is not None:

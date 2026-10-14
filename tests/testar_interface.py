@@ -4,7 +4,9 @@ Uso:  python tests/testar_interface.py
 """
 
 import ctypes
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -186,6 +188,90 @@ def checar_tamanhos(vis, contexto):
         if reais != (largura, altura):
             problemas.append(f"página {indice + 1}: canvas {reais} != medida {(largura, altura)}")
     return checar(not problemas, f"tamanhos conferem ({contexto})", "; ".join(problemas[:3]))
+
+
+def _capturar_stderr(funcao) -> str:
+    """Roda ``funcao`` com o stderr do processo virado para um arquivo.
+
+    O erro do Tk nao volta para o Python: sai pelo ``bgerror`` do Tcl, que
+    escreve direto no descritor 2. Nem ``sys.stderr`` nem
+    ``report_callback_exception`` o alcancam. Redirecionar o descritor e a
+    unica forma de ver o que a suite estava engolindo em silencio.
+    """
+    with tempfile.TemporaryFile(mode="w+b") as captura:
+        guardiao = os.dup(2)
+        try:
+            os.dup2(captura.fileno(), 2)
+            try:
+                funcao()
+            finally:
+                sys.stderr.flush()
+        finally:
+            os.dup2(guardiao, 2)
+            os.close(guardiao)
+        captura.seek(0)
+        return captura.read().decode("utf-8", errors="replace")
+
+
+def _bombear(raiz, segundos=1.0) -> None:
+    fim = time.time() + segundos
+    while time.time() < fim:
+        raiz.update()
+        time.sleep(0.01)
+
+
+def testar_encerramento() -> None:
+    """Erros de fundo do Tk durante a limpeza nao podem passar.
+
+    Este teste cobre um defeito real e intermitente. Quando o desenho de uma
+    pagina falhava, o proprio tratador de excecao tentava desenhar a mensagem
+    de erro — sobre uma tela que ja tinha sido reciclada ou destruida. Essa
+    segunda excecia escondia a primeira, e o Tk a escrevia no console sem
+    levantar nada no Python: suite verde, erro so para quem olhasse o log.
+
+    Hoje os tres pontos que fazem essas chamadas tardias estao protegidos, e
+    este teste existe para garantir que continuem.
+    """
+    # --- 1) render falha depois da tela da pagina ter sido reciclada ---- #
+    def cenario_render():
+        raiz = tk.Tk()
+        app = Aplicativo(raiz, str(EXEMPLO))
+        raiz.update()
+        vis = app.visualizador
+        vis.ir_para_pagina(2)
+        raiz.update()
+
+        tela = vis._vistas.get(2)
+        if tela is not None:
+            tela.tela.destroy()  # some do canvas, mas continua no _vistas
+
+            def falha(_indice, _zoom):
+                raise RuntimeError("falha simulada de render")
+
+            vis.documento.render = falha
+            tela.carregada = False
+            vis._id_render = None
+            vis._agendar_render()
+            _bombear(raiz, 0.5)
+        raiz.destroy()
+
+    ruido = _capturar_stderr(cenario_render)
+    checar(not ruido, "render falho nao estoura no tratamento",
+           ruido.strip().splitlines()[0] if ruido.strip() else "")
+
+    # --- 2) dica agendada sobrevive ao destroy? ------------------------ #
+    def cenario_dica():
+        raiz = tk.Tk()
+        app = Aplicativo(raiz)
+        botao = tk.Button(app.raiz, text="x")
+        app._dicas.registrar(botao, "uma dica")
+        app._dicas._armar(botao, "uma dica")
+        app.encerrar()  # fecha com o after de 600 ms ainda vivo
+        _bombear(raiz, 1.0)
+
+    ruido = _capturar_stderr(cenario_dica)
+    checar(not ruido, "dica agendada nao estoura no destroy",
+           ruido.strip().splitlines()[0] if ruido.strip() else "")
 
 
 def main() -> int:
@@ -469,6 +555,9 @@ def main() -> int:
         checar(app2.visualizador.zoom > 0.5, "e reajusta o zoom à largura",
                f"{app2.visualizador.zoom:.2f}")
     app2.encerrar()
+
+    # --- corrida no encerramento --------------------------------------- #
+    testar_encerramento()
 
     print()
     if FALHAS:

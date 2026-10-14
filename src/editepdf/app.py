@@ -421,6 +421,18 @@ class Aplicativo:
                     pass
                 setattr(self, atributo, None)
 
+        # Os filhos também agendam callbacks (o visualizador renderiza em
+        # lotes, a dica mostra tooltip 600 ms depois do hover). Sem cancelar
+        # aqui, um callback adiado pode disparar durante o destroy e lançar
+        # TclError na janela principal.
+        for filho in (self.visualizador, self._dicas):
+            cancelar = getattr(filho, "cancelar_pendencias", None)
+            if callable(cancelar):
+                try:
+                    cancelar()
+                except tk.TclError:
+                    pass
+
     def _restaurar_janela(self) -> None:
         janela = self.config.get("janela") or {}
         tela_larg, tela_alt = self.raiz.winfo_screenwidth(), self.raiz.winfo_screenheight()

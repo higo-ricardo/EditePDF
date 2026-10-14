@@ -309,10 +309,18 @@ class Visualizador(tk.Frame):
 
         pendentes = [i for i in sorted(self._vistas) if not self._vistas[i].carregada]
         for indice in pendentes[:LOTE_RENDER]:
-            self._renderizar(indice)
+            # Se a janela fecha no meio do lote, os callbacks adiados ainda
+            # podem disparar contra uma aplicação destruída.
+            try:
+                self._renderizar(indice)
+            except tk.TclError:
+                return
 
         if len(pendentes) > LOTE_RENDER:
-            self._id_render = self.after(1, self._renderizar_lote)
+            try:
+                self._id_render = self.after(1, self._renderizar_lote)
+            except tk.TclError:
+                self._id_render = None
 
     def _renderizar(self, indice: int) -> None:
         vista = self._vistas.get(indice)
@@ -323,17 +331,45 @@ class Visualizador(tk.Frame):
             imagem = self.documento.render(indice, self.zoom)
             vista.foto = ImageTk.PhotoImage(imagem)
         except Exception as erro:  # página problemática: segue sem quebrar
-            vista.carregada = True
-            vista.tela.delete(vista.item_imagem)
-            vista.tela.create_text(20, 20, anchor=tk.NW, text="Não foi possível desenhar esta página.",
-                                   fill="#a00000", width=max(50, vista.tela.winfo_width() - 40))
-            self._ao_aviso(f"Erro ao desenhar a página {indice + 1}: {erro}")
+            self._falhar_render(vista, indice, erro)
             return
 
-        vista.tela.itemconfigure(vista.item_imagem, image=vista.foto)
-        vista.carregada = True
-        self._desenhar_realces(indice)
-        self._desenhar_selecao()
+        try:
+            vista.tela.itemconfigure(vista.item_imagem, image=vista.foto)
+            vista.carregada = True
+            self._desenhar_realces(indice)
+            self._desenhar_selecao()
+        except tk.TclError:
+            # A tela desta página foi reciclada ou a janela fechou enquanto
+            # renderizava. Não é erro de leitura: é só o desenho que perdeu
+            # o destino.
+            return
+
+    def _falhar_render(self, vista, indice: int, erro: Exception) -> None:
+        """Avise que a página não pôde ser desenhada, sem propagar erro.
+
+        Este caminho roda dentro de um except: se ele próprio lançar, a
+        exceção original se perde e o traceback aponta para cá em vez de
+        apontar para a causa.
+        """
+        try:
+            largura = max(50, vista.tela.winfo_width() - 40)
+        except tk.TclError:
+            largura = 300
+        try:
+            vista.tela.delete(vista.item_imagem)
+            vista.tela.create_text(
+                20, 20, anchor=tk.NW,
+                text="Não foi possível desenhar esta página.",
+                fill="#a00000", width=largura,
+            )
+            vista.carregada = True
+        except tk.TclError:
+            pass
+        try:
+            self._ao_aviso(f"Erro ao desenhar a página {indice + 1}: {erro}")
+        except tk.TclError:
+            pass
 
     # ------------------------------------------------------------------ #
     # Rolagem
@@ -375,6 +411,14 @@ class Visualizador(tk.Frame):
             self._tela.focus_set()
         except tk.TclError:
             pass
+
+    def cancelar_pendencias(self) -> None:
+        """Cancela o lote de renderização agendado, se houver.
+
+        A janela chama isto antes de se destruir. Deixar o ``after`` vivo
+        significa um callback disparando contra uma aplicação destruída.
+        """
+        self._parar_render()
 
     def destroy(self) -> None:
         """Cancela os laços pendentes antes de fechar os widgets."""

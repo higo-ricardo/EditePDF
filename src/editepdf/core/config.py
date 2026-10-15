@@ -13,8 +13,12 @@ _PADRAO: dict = {
     "recentes": [],
     "ultimo_arquivo": None,
     "ultima_pagina": 1,
+    "tema": "claro",
     "janela": {"largura": 1100, "altura": 820, "x": None, "y": None},
 }
+
+# Temas aceitos em config["tema"] (ver editepdf.tema).
+TEMAS_VALIDOS = ("claro", "escuro")
 
 
 def pasta_config() -> Path:
@@ -26,6 +30,15 @@ def caminho_config() -> Path:
     return pasta_config() / "config.json"
 
 
+def _inteiro(valor, padrao: int, minimo: int, maximo: int) -> int:
+    """Converte sem quebrar: qualquer lixo volta ao padrão (anti-DoS de config)."""
+    try:
+        numero = int(valor)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return padrao
+    return max(minimo, min(numero, maximo))
+
+
 def carregar() -> dict:
     """Lê as preferências; devolve as padrão se o arquivo não existir ou estiver ruim."""
     config = copy.deepcopy(_PADRAO)
@@ -35,10 +48,30 @@ def carregar() -> dict:
     except (OSError, ValueError):
         return config
 
-    if isinstance(dados, dict):
-        for chave, valor in dados.items():
-            if chave in config:
-                config[chave] = valor
+    if not isinstance(dados, dict):
+        return config
+
+    recentes = dados.get("recentes")
+    if isinstance(recentes, list):
+        config["recentes"] = [c for c in recentes if isinstance(c, str)][:LIMITE_RECENTES]
+    # Qualquer outro tipo (str, dict, None...) é descartado: mantém o padrão [].
+
+    ultimo = dados.get("ultimo_arquivo")
+    config["ultimo_arquivo"] = ultimo if isinstance(ultimo, str) else None
+
+    config["ultima_pagina"] = _inteiro(dados.get("ultima_pagina"), 1, 1, 100_000)
+
+    tema = dados.get("tema")
+    config["tema"] = tema if tema in TEMAS_VALIDOS else "claro"
+
+    janela = dados.get("janela")
+    if isinstance(janela, dict):
+        base = config["janela"]
+        base["largura"] = _inteiro(janela.get("largura"), 1100, 620, 7680)
+        base["altura"] = _inteiro(janela.get("altura"), 820, 460, 4320)
+        x, y = janela.get("x"), janela.get("y")
+        base["x"] = _inteiro(x, 0, -8000, 8000) if x is not None else None
+        base["y"] = _inteiro(y, 0, -8000, 8000) if y is not None else None
     return config
 
 

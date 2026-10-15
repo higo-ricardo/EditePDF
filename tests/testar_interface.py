@@ -15,7 +15,7 @@ sys.path.insert(0, str(RAIZ / "src"))
 
 import tkinter as tk  # noqa: E402
 
-from editepdf.app import Aplicativo  # noqa: E402
+from editepdf.core.app import Aplicativo  # noqa: E402
 
 FALHAS = []
 EXEMPLO = Path(__file__).with_name("exemplo.pdf")
@@ -277,10 +277,10 @@ def testar_encerramento() -> None:
 def main() -> int:
     # Cada execução parte de um estado limpo: senão a retomada de leitura da
     # sessão anterior deixa o resultado depender da ordem em que rodou.
-    from editepdf import config
+    from editepdf.core.config import carregar, salvar, caminho_config
 
-    if config.caminho_config().exists():
-        config.caminho_config().unlink()
+    if caminho_config().exists():
+        caminho_config().unlink()
 
     raiz = tk.Tk()
     raiz.withdraw()  # começa escondido; mostramos depois de configurar
@@ -496,6 +496,12 @@ def main() -> int:
     checar(app.barra_busca.var_status.get() == "Nenhuma ocorrência",
            "mensagem de resultado vazio", app.barra_busca.var_status.get())
 
+    # Regressão: uma busca nova tem de apagar os realces da busca anterior.
+    # Páginas que não têm ocorrência do termo novo não podem ficar com o
+    # retângulo amarelo do termo antigo.
+    sobras = sum(len(v.itens_busca) for v in vis._vistas.values())
+    checar(sobras == 0, "realces da busca anterior são apagados", f"{sobras} sobras")
+
     app.barra_busca.var_termo.set("rotacionada")
     bombear(raiz, 1.0)
     checar(app.motor.total == 1, "acha texto na página rotacionada", str(app.motor.total))
@@ -523,19 +529,50 @@ def main() -> int:
     checar(not app.var_busca_visivel.get(), "Esc fecha a barra de busca")
     checar(len(vis._realces) == 0, "os realces somem ao fechar a busca")
 
+    # --- estado vazio e popover de zoom (P1) ---------------------------- #
+    app.fechar_documento()
+    bombear(raiz, 0.3)
+    checar(app.documento is None, "fechar o documento zera o documento")
+    app.abrir(str(EXEMPLO))
+    bombear(raiz, 0.5)
+    checar(app.documento is not None, "reabre o documento")
+
+    app.popover_zoom.abrir(app.barra_ferramentas.rotulo_zoom)
+    bombear(raiz, 0.3)
+    botoes = [w for w in app.popover_zoom.winfo_children()[0].winfo_children()
+              if w.winfo_class() == "TButton"]
+    checar(len(botoes) == 7, "popover de zoom tem 4 presets e 3 modos",
+           f"{len(botoes)} botões")
+    zoom_antes = app.visualizador.zoom
+    botoes[1].invoke()  # preset 100%
+    checar(abs(app.visualizador.zoom - 1.0) < 1e-6, "preset 100% aplica o zoom",
+           f"{zoom_antes:.2f} -> {app.visualizador.zoom:.2f}")
+    checar(not app.popover_zoom.winfo_ismapped(), "popover fecha ao escolher")
+    app.popover_zoom.fechar()
+
+    # --- tema, progresso e pulso (P2) ----------------------------------- #
+    checar(app._var_tema.get() in ("claro", "escuro"), "menu de tema expõe a variável",
+           app._var_tema.get())
+    checar(0.0 <= app._progresso_fracao <= 1.0, "progresso de leitura em faixa",
+           f"{app._progresso_fracao:.2f}")
+    vis.pulsar_realce_atual()
+    bombear(raiz, 0.3)
+    checar(True, "pulso do destaque não estoura")
+    app._cancelar_temporizadores()
+
     # --- preferências e retomada de leitura ---------------------------- #
-    from editepdf import config
+    from editepdf.core.config import caminho_config
 
     vis.ir_para_pagina(6)
     bombear(raiz, 0.4)
     app.encerrar()
 
-    checar(config.caminho_config().exists(), "as preferências foram gravadas ao sair",
-           str(config.caminho_config()))
-    if not config.caminho_config().exists():
+    checar(caminho_config().exists(), "as preferências foram gravadas ao sair",
+           str(caminho_config()))
+    if not caminho_config().exists():
         raise SystemExit(1)
 
-    salvas = config.carregar()
+    salvas = carregar()
     checar(Path(salvas.get("ultimo_arquivo", "")).name == EXEMPLO.name,
            "o arquivo atual ficou salvo para a próxima sessão",
            str(salvas.get("ultimo_arquivo")))

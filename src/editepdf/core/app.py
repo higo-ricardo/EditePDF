@@ -8,58 +8,58 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
+from .abertura import abrir_protegido
+from . import abertura
+from .config import carregar, salvar, registrar_recente, caminho_config
 from . import config
-from .busca import BarraBusca, MotorBusca
-from .dialogo import mostrar_lista, pedir_numero, pedir_senha
-from .dica import Dica
-from .documento import Documento, ErroSenha
-from .tema import BARRA, BORDA, TEXTO, TEXTO_FRACO
-from .visualizador import Visualizador
+from ..ui import menus, dialogo, dica
+from ..ui.estilos import tema
+from ..pdf.busca import BarraBusca, MotorBusca
+from ..ui.dialogo import mostrar_lista, pedir_numero
+from ..ui.dica import Dica
+from ..pdf.documento import Documento
+from ..pdf.visualizador import Visualizador
+from ..widgets import aplicar_estilos
+from ..ui.barra_ferramentas import BarraFerramentas
+from ..ui.barra_status import BarraStatus
+from ..ui.estado_vazio import EstadoVazio
+from ..ui.popover_zoom import PopoverZoom
 
 TITULO = "EditePDF"
+
+# Busca fatiada: páginas por fatia e pausa entre elas (ms). Mantém a janela
+# responsiva durante a varredura; pequeno o bastante para não haver atraso
+# perceptível, grande o bastante para não virar overhead de agendamento.
+_BUSCA_PAGINAS_POR_FATIA = 10
+_BUSCA_INTERVALO_MS = 8
+
+# Teto global de ocorrências mantidas na memória durante a busca.
+_BUSCA_MAX_TOTAL = 50_000
 
 FILTRO_ARQUIVOS = [
     ("Documentos PDF", "*.pdf"),
     ("Todos os arquivos", "*.*"),
 ]
 
-ATALHOS = [
-    ("Navegação", ""),
-    ("Ctrl + O", "Abrir um PDF"),
-    ("Ctrl + W", "Fechar o documento atual"),
-    ("Page Up / Page Down", "Rolar uma tela"),
-    ("Alt + ←  /  Alt + →", "Página anterior / próxima"),
-    ("Ctrl + Page Up / Down", "Página anterior / próxima"),
-    ("Home / End", "Primeira / última página"),
-    ("Ctrl + G", "Ir para a página..."),
-    ("Zoom", ""),
-    ("Ctrl + +  /  Ctrl + -", "Aumentar / reduzir"),
-    ("Ctrl + roda do mouse", "Zoom rápido"),
-    ("Ctrl + 0", "Ajustar à largura"),
-    ("Ctrl + 1", "Ajustar à página inteira"),
-    ("Ctrl + 2", "Mostrar todas as páginas"),
-    ("Busca e texto", ""),
-    ("Ctrl + F", "Buscar texto"),
-    ("F3 / Shift + F3", "Próximo / resultado anterior"),
-    ("Enter / Shift + Enter", "Próximo / anterior (com a busca aberta)"),
-    ("Ctrl + C", "Copiar o texto selecionado"),
-    ("Ctrl + A", "Selecionar a página inteira"),
-    ("Ctrl + V", "Mostrar o texto copiado no lugar"),
-    ("Duplo clique", "Selecionar a linha"),
-    ("Arrastar com o mouse", "Selecionar um trecho (copia sozinho)"),
-    ("Janela", ""),
-    ("F11", "Tela cheia"),
-    ("F1", "Esta lista de atalhos"),
-    ("Esc", "Fechar a busca / limpar a seleção"),
-]
-
 
 class Aplicativo:
     """A janela do leitor."""
 
-    def __init__(self, raiz: tk.Tk, arquivo_inicial: str | None = None):
+    def __init__(self, raiz: tk.Tk, arquivo_inicial: str | None = None,
+                 estilo: ttk.Style | None = None):
         self.raiz = raiz
         self.config = config.carregar()
+
+        # Aplica o tema salvo ANTES de montar qualquer widget: tudo lê as cores
+        # de tema.tema_ativo na construção. self.tema guarda o tema ativo para
+        # injetá-lo nos widgets (eles não lêem o global; o compositor decide).
+        tema.usar_tema_por_nome(self.config.get("tema", "claro"))
+        self.tema = tema.tema_ativo
+        # Estado da reconstrução por troca de tema (ver main()).
+        self._reiniciar = False
+        self._reabrir: str | None = None
+        self._sequencias_atalhos: list[str] = []
+
         self.documento: Documento | None = None
         self.motor = MotorBusca()
         self._dicas = Dica(raiz)
@@ -68,14 +68,30 @@ class Aplicativo:
         self._em_tela_cheia = False
         self._retomar_pendente: int | None = None
 
+        # Estilos ttk do tema atual. Se um Style foi injetado (main()), reaplica
+        # aqui; senão cria um próprio.
+        self._estilo = estilo or ttk.Style(raiz)
+        if estilo is None and "vista" in self._estilo.theme_names():
+            self._estilo.theme_use("vista")
+        aplicar_estilos(self._estilo, self.tema)
+
         self._ultimo_arquivo_salvo = self.config.get("ultimo_arquivo")
-        self._pagina_salva = int(self.config.get("ultima_pagina") or 1)
+        try:
+            self._pagina_salva = int(self.config.get("ultima_pagina") or 1)
+        except (TypeError, ValueError):
+            # config.json editado à mão com lixo: carregar() já valida, isto é
+            # defesa em profundidade para nunca quebrar o arranque.
+            self._pagina_salva = 1
 
         self._montar_interface()
         self._montar_menu()
         self._ligar_atalhos()
         self._restaurar_janela()
         self._montar_recentes()
+
+        # Estado da busca em andamento (fatias). Mantido aqui para que a
+        # janela não trave varrendo milhares de páginas de uma vez.
+        self._busca_em_andamento = False
 
         raiz.protocol("WM_DELETE_WINDOW", self.encerrar)
 
@@ -91,7 +107,7 @@ class Aplicativo:
 
     def _montar_interface(self) -> None:
         self.raiz.title(TITULO)
-        self.raiz.configure(bg=BARRA)
+        self.raiz.configure(bg=tema.tema_ativo.superficie)
         self.raiz.minsize(620, 460)
         self.raiz.columnconfigure(0, weight=1)
         self.raiz.rowconfigure(2, weight=1)
@@ -103,10 +119,46 @@ class Aplicativo:
             ao_mudar_pagina=self._ao_mudar_pagina,
             ao_aviso=self.aviso,
             ao_zoom=self._ao_mudar_zoom,
+            ao_progresso=self._ao_progresso,
         )
         self.visualizador.grid(row=2, column=0, sticky="nsew")
 
-        self._montar_barra_ferramentas()
+        # Barra de ferramentas: componente desacoplado; expõe as StringVars e
+        # botões que o app consulta. O app apenas os re-referencia.
+        self.barra_ferramentas = BarraFerramentas(
+            self.raiz,
+            tema=self.tema,
+            dicas=self._dicas,
+            ao_abrir=self.escolher_arquivo,
+            ao_anterior=self.visualizador.pagina_anterior,
+            ao_proximo=self.visualizador.pagina_seguinte,
+            ao_zoom_menos=self.visualizador.zoom_menor,
+            ao_zoom_maior=self.visualizador.zoom_maior,
+            ao_buscar=self.abrir_busca,
+            ao_abrir_zoom=self.abrir_popover_zoom,
+        )
+        self.barra_ferramentas.grid(row=0, column=0, sticky="ew")
+        self.var_zoom = self.barra_ferramentas.var_zoom
+        self.var_titulo = self.barra_ferramentas.var_titulo
+        self.btn_anterior = self.barra_ferramentas.btn_anterior
+        self.btn_proximo = self.barra_ferramentas.btn_proximo
+
+        # Estado vazio: mesma célula do visualizador (row 2), trazido à frente
+        # quando não há documento. Evita o vão cinza sem explicação.
+        self.estado_vazio = EstadoVazio(self.raiz, tema=self.tema,
+                                        ao_abrir=self.escolher_arquivo,
+                                        dicas=self._dicas)
+        self.estado_vazio.grid(row=2, column=0, sticky="nsew")
+
+        # Popover de zoom: presets e modos, ancorado ao rótulo de zoom.
+        self.popover_zoom = PopoverZoom(
+            self.raiz,
+            tema=self.tema,
+            ao_preset=self.visualizador.definir_zoom,
+            ao_ajustar_largura=self.visualizador.ajustar_a_largura,
+            ao_ajustar_pagina=self.visualizador.ajustar_a_pagina,
+            ao_mostrar_tudo=self.visualizador.mostrar_tudo,
+        )
 
         self.barra_busca = BarraBusca(
             self.raiz,
@@ -116,162 +168,40 @@ class Aplicativo:
         )
         self.var_busca_visivel = tk.BooleanVar(value=False)
 
-        self._montar_barra_status()
+        self.barra_status = BarraStatus(
+            self.raiz,
+            tema=self.tema,
+            ao_ir_pagina=self._ir_para_pagina_digitada,
+            ao_sincronizar=self._sincronizar_pagina,
+        )
+        self.barra_status.grid(row=3, column=0, sticky="ew")
+        self.var_pagina = self.barra_status.var_pagina
+        self.var_total = self.barra_status.var_total
+        self.var_mensagem = self.barra_status.var_mensagem
+        self.var_recentes = self.barra_status.var_recentes
+        self.entrada_pagina = self.barra_status.entrada_pagina
 
-    def _montar_barra_ferramentas(self) -> None:
-        barra = tk.Frame(self.raiz, bg=BARRA, padx=6, pady=4)
-        barra.grid(row=0, column=0, sticky="ew")
-
-        ttk.Style().configure("Edite.TButton", padding=(8, 3))
-
-        def botao(texto: str, comando: Callable[[], None], dica: str, largura: int = 0):
-            widget = ttk.Button(barra, text=texto, command=comando, style="Edite.TButton",
-                                width=largura or 0)
-            widget.pack(side=tk.LEFT, padx=1)
-            self._dicas.registrar(widget, dica)
-            return widget
-
-        def separador():
-            ttk.Separator(barra, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
-
-        botao("📂 Abrir", self.escolher_arquivo, "Abrir um PDF  (Ctrl+O)")
-        separador()
-        self.btn_anterior = botao("◀", self.visualizador.pagina_anterior, "Página anterior", 3)
-        self.btn_proximo = botao("▶", self.visualizador.pagina_seguinte, "Próxima página", 3)
-        separador()
-        botao("−", self.visualizador.zoom_menor, "Reduzir  (Ctrl+-)", 3)
-
-        self.var_zoom = tk.StringVar(value="100%")
-        rotulo = tk.Label(barra, textvariable=self.var_zoom, bg=BARRA, fg=TEXTO,
-                          width=6, anchor=tk.CENTER, font=("Segoe UI", 9))
-        rotulo.pack(side=tk.LEFT)
-        self._dicas.registrar(rotulo, "Clique para ajustar à largura da janela")
-        rotulo.bind("<Button-1>", lambda _e: self.visualizador.ajustar_a_largura())
-
-        botao("+", self.visualizador.zoom_maior, "Aumentar  (Ctrl++)", 3)
-        separador()
-        botao("BUSCAR", self.abrir_busca, "Buscar texto  (Ctrl+F)")
-
-        self.var_titulo = tk.StringVar()
-        tk.Label(barra, textvariable=self.var_titulo, bg=BARRA, fg=TEXTO_FRACO,
-                 anchor=tk.E, font=("Segoe UI", 9)).pack(side=tk.RIGHT, padx=(10, 0))
-
-    def _montar_barra_status(self) -> None:
-        barra = tk.Frame(self.raiz, bg=BARRA)
-        barra.grid(row=3, column=0, sticky="ew")
-        tk.Frame(barra, bg=BORDA, height=1).pack(side=tk.TOP, fill=tk.X)
-
-        tk.Label(barra, text="Página", bg=BARRA, fg=TEXTO,
-                 font=("Segoe UI", 9)).pack(side=tk.LEFT, padx=(8, 3), pady=3)
-
-        self.var_pagina = tk.StringVar()
-        self.var_total = tk.StringVar()
-        self.entrada_pagina = tk.Entry(barra, textvariable=self.var_pagina, width=5,
-                                      justify=tk.RIGHT, font=("Segoe UI", 9),
-                                      relief=tk.SUNKEN, bd=1)
-        self.entrada_pagina.pack(side=tk.LEFT, pady=3)
-        self.entrada_pagina.bind("<Return>", self._ir_para_pagina_digitada)
-        self.entrada_pagina.bind("<FocusOut>", self._sincronizar_pagina)
-        self.entrada_pagina.bind("<Escape>", lambda _e: self.entrada_pagina.focus_set())
-
-        tk.Label(barra, textvariable=self.var_total, bg=BARRA, fg=TEXTO,
-                 font=("Segoe UI", 9)).pack(side=tk.LEFT, padx=(4, 0))
-
-        self.var_mensagem = tk.StringVar()
-        tk.Label(barra, textvariable=self.var_mensagem, bg=BARRA, fg=TEXTO_FRACO,
-                 font=("Segoe UI", 9)).pack(side=tk.LEFT, padx=18)
-
-        self.var_recentes = tk.StringVar()
-        tk.Label(barra, textvariable=self.var_recentes, bg=BARRA, fg=TEXTO_FRACO,
-                 font=("Segoe UI", 9)).pack(side=tk.RIGHT, padx=8)
+        # Barra de progresso de leitura: filete de 3px na base, cor de acento.
+        # A fração vem do visualizador (ao_progresso).
+        self._barra_progresso = tk.Canvas(self.raiz, height=3, bd=0,
+                                          highlightthickness=0,
+                                          bg=tema.tema_ativo.palco)
+        self._barra_progresso.grid(row=4, column=0, sticky="ew")
+        self._progresso_fracao = 0.0
 
     # ------------------------------------------------------------------ #
     # Menus
     # ------------------------------------------------------------------ #
 
     def _montar_menu(self) -> None:
-        barra = tk.Menu(self.raiz)
-
-        arquivo = tk.Menu(barra, tearoff=0)
-        arquivo.add_command(label="Abrir...", accelerator="Ctrl+O", command=self.escolher_arquivo)
-        self.menu_recentes = tk.Menu(arquivo, tearoff=0)
-        arquivo.add_cascade(label="Arquivos recentes", menu=self.menu_recentes)
-        arquivo.add_separator()
-        arquivo.add_command(label="Fechar documento", accelerator="Ctrl+W",
-                            command=self.fechar_documento)
-        arquivo.add_separator()
-        arquivo.add_command(label="Sair", command=self.encerrar)
-        barra.add_cascade(label="Arquivo", menu=arquivo)
-
-        ir = tk.Menu(barra, tearoff=0)
-        ir.add_command(label="Página anterior", accelerator="Alt+←",
-                       command=self.visualizador.pagina_anterior)
-        ir.add_command(label="Próxima página", accelerator="Alt+→",
-                       command=self.visualizador.pagina_seguinte)
-        ir.add_separator()
-        ir.add_command(label="Primeira página", accelerator="Home",
-                       command=self.visualizador.ir_para_primeiro)
-        ir.add_command(label="Última página", accelerator="End",
-                       command=self.visualizador.ir_para_ultimo)
-        ir.add_separator()
-        ir.add_command(label="Ir para a página...", accelerator="Ctrl+G", command=self._pedir_pagina)
-        barra.add_cascade(label="Ir para", menu=ir)
-
-        exibir = tk.Menu(barra, tearoff=0)
-        exibir.add_command(label="Aumentar zoom", accelerator="Ctrl++",
-                           command=self.visualizador.zoom_maior)
-        exibir.add_command(label="Reduzir zoom", accelerator="Ctrl+-",
-                           command=self.visualizador.zoom_menor)
-        exibir.add_separator()
-        exibir.add_command(label="Ajustar à largura", accelerator="Ctrl+0",
-                           command=self.visualizador.ajustar_a_largura)
-        exibir.add_command(label="Ajustar à página", accelerator="Ctrl+1",
-                           command=self.visualizador.ajustar_a_pagina)
-        exibir.add_command(label="Mostrar todas as páginas", accelerator="Ctrl+2",
-                           command=self.visualizador.mostrar_tudo)
-        exibir.add_separator()
-        exibir.add_command(label="Tela cheia", accelerator="F11", command=self.alternar_tela_cheia)
-        barra.add_cascade(label="Exibir", menu=exibir)
-
-        texto = tk.Menu(barra, tearoff=0)
-        texto.add_command(label="Buscar...", accelerator="Ctrl+F", command=self.abrir_busca)
-        texto.add_separator()
-        texto.add_command(label="Copiar seleção", accelerator="Ctrl+C",
-                          command=self.visualizador.copiar)
-        texto.add_command(label="Selecionar página inteira", accelerator="Ctrl+A",
-                          command=self.visualizador.selecionar_pagina_inteira)
-        texto.add_command(label="Mostrar texto copiado", accelerator="Ctrl+V",
-                          command=self.visualizador.colar)
-        barra.add_cascade(label="Texto", menu=texto)
-
-        ajuda = tk.Menu(barra, tearoff=0)
-        ajuda.add_command(label="Atalhos de teclado", accelerator="F1", command=self.mostrar_atalhos)
-        ajuda.add_command(label="Sobre o EditePDF", command=self.mostrar_sobre)
-        barra.add_cascade(label="Ajuda", menu=ajuda)
-
-        self.raiz.config(menu=barra)
+        # A construção do menu mora em menus.montar_menu; este só delega.
+        menus.montar_menu(self.raiz, self, self.tema)
 
     def _montar_recentes(self) -> None:
-        self.menu_recentes.delete(0, tk.END)
-        existentes = [c for c in self.config.get("recentes", []) if Path(c).exists()]
-        self.config["recentes"] = existentes
-
-        if not existentes:
-            self.menu_recentes.add_command(label="(nenhum)", state=tk.DISABLED)
-            self.var_recentes.set("")
-            return
-
-        for caminho in existentes:
-            self.menu_recentes.add_command(
-                label=Path(caminho).name, command=lambda c=caminho: self.abrir(c))
-        self.menu_recentes.add_separator()
-        self.menu_recentes.add_command(label="Limpar lista", command=self._limpar_recentes)
-        self.var_recentes.set(f"{len(existentes)} recente(s)")
+        menus.montar_recentes(self)
 
     def _limpar_recentes(self) -> None:
-        self.config["recentes"] = []
-        config.salvar(self.config)
-        self._montar_recentes()
+        menus.limpar_recentes(self)
 
     # ------------------------------------------------------------------ #
     # Atalhos
@@ -313,6 +243,19 @@ class Aplicativo:
         }
         for sequencia, acao in atalhos.items():
             self.raiz.bind_all(sequencia, self._atalho(acao))
+        # Guarda as sequências: bind_all vive no bindtag "all", que sobrevive à
+        # destruição dos widgets. Na reconstrução por troca de tema é preciso
+        # desligá-las, senão os atalhos ficam duplicados.
+        self._sequencias_atalhos = list(atalhos.keys())
+
+    def _desligar_atalhos(self) -> None:
+        """Remove os atalhos globais (bind_all) antes de reconstruir a janela."""
+        for sequencia in self._sequencias_atalhos:
+            try:
+                self.raiz.unbind_all(sequencia)
+            except tk.TclError:
+                pass
+        self._sequencias_atalhos = []
 
     def _tecla_escape(self) -> None:
         if self.var_busca_visivel.get():
@@ -325,7 +268,10 @@ class Aplicativo:
     # ------------------------------------------------------------------ #
 
     def escolher_arquivo(self) -> None:
-        recentes = [c for c in self.config.get("recentes", []) if Path(c).exists()]
+        brutos = self.config.get("recentes", [])
+        if not isinstance(brutos, list):
+            brutos = []
+        recentes = [c for c in brutos if isinstance(c, str) and Path(c).exists()]
         inicial = str(Path(recentes[0]).parent) if recentes else str(Path.home())
 
         caminho = filedialog.askopenfilename(
@@ -357,6 +303,8 @@ class Aplicativo:
         self.documento = documento
         self.motor.definir_documento(documento)
         self.visualizador.carregar(documento)
+        # documento.titulo já vem filtrado de caracteres de controle/bidi na
+        # camada do PDF (Documento._ler_titulo).
         self.raiz.title(f"{documento.titulo} — {TITULO}")
         self.var_titulo.set(documento.nome)
 
@@ -372,22 +320,12 @@ class Aplicativo:
             self.aviso(f"Retomando de onde você parou (página {pagina_salva}).")
 
         self._atualizar_tudo()
+        self.estado_vazio.esconder()
         return True
 
     def _abrir_com_senha(self, caminho: Path) -> Documento | None:
-        senha: str | None = None
-        while True:
-            try:
-                return Documento(caminho, senha=senha)
-            except ErroSenha:
-                senha = pedir_senha(self.raiz, caminho.name)
-                if senha is None:
-                    return None
-            except Exception as erro:
-                messagebox.showerror(
-                    "Não foi possível abrir o documento",
-                    f"Ocorreu um erro ao ler o arquivo:\n\n{erro}", parent=self.raiz)
-                return None
+        # O fluxo de senha (limite de tentativas, mensagens) mora em abertura.
+        return abertura.abrir_protegido(self.raiz, caminho)
 
     def fechar_documento(self) -> None:
         self._encerrar_documento()
@@ -406,12 +344,58 @@ class Aplicativo:
         self.var_titulo.set("")
 
     def encerrar(self) -> None:
+        self._reiniciar = False
         self._encerrar_documento()
         self._cancelar_temporizadores()
         config.salvar(self.config)
         self.raiz.destroy()
 
+    # ------------------------------------------------------------------ #
+    # Tema (P2): troca claro/escuro reconstruindo a janela
+    # ------------------------------------------------------------------ #
+
+    def trocar_tema(self, nome: str) -> None:
+        """Salva o tema e sinaliza reconstrução. ``main()`` remonta a janela.
+
+        Não repinta no lugar: os widgets leem as cores na construção, e o
+        ``bind_all`` dos atalhos precisa ser refeito. Reconstruir é mais seguro
+        que caminhar a árvore de widgets.
+        """
+        if nome == self.config.get("tema") and self._reiniciar is False and self.documento is None:
+            return
+        self.config["tema"] = nome
+        self._var_tema.set(nome)
+        # Guarda geometria + documento + página para a janela nova restaurar.
+        self._salvar_estado()
+        config.salvar(self.config)
+        self._reabrir = self.documento.caminho if self.documento else None
+        self._reiniciar = True
+        # quit() sai do mainloop SEM destruir o interpretador — permite remontar
+        # na mesma raiz. (destroy() mataria a janela de vez.)
+        self.raiz.quit()
+
+    def _desmontar(self) -> None:
+        """Desliga atalhos globais e destrói os widgets, para remontar do zero."""
+        self._desligar_atalhos()
+        try:
+            self.raiz.config(menu=None)
+        except tk.TclError:
+            pass
+        for widget in (self.popover_zoom,):
+            try:
+                widget.destroy()
+            except tk.TclError:
+                pass
+        for filho in self.raiz.winfo_children():
+            try:
+                filho.destroy()
+            except tk.TclError:
+                pass
+
     def _cancelar_temporizadores(self) -> None:
+        # A busca fatiada depende de várias fatias encadeadas; sem esta bandeira
+        # uma fatia já agendada tentaria varrer um documento fechado.
+        self._busca_em_andamento = False
         for atributo in ("_id_busca", "_id_aviso"):
             identificador = getattr(self, atributo, None)
             if identificador is not None:
@@ -434,11 +418,22 @@ class Aplicativo:
                     pass
 
     def _restaurar_janela(self) -> None:
-        janela = self.config.get("janela") or {}
+        janela = self.config.get("janela")
+        if not isinstance(janela, dict):
+            janela = {}
         tela_larg, tela_alt = self.raiz.winfo_screenwidth(), self.raiz.winfo_screenheight()
 
-        largura = max(620, min(int(janela.get("largura") or 1100), tela_larg - 80))
-        altura = max(460, min(int(janela.get("altura") or 820), tela_alt - 80))
+        # int() com try: config.json editado à mão nunca pode quebrar o arranque.
+        try:
+            largura = int(janela.get("largura") or 1100)
+        except (TypeError, ValueError):
+            largura = 1100
+        try:
+            altura = int(janela.get("altura") or 820)
+        except (TypeError, ValueError):
+            altura = 820
+        largura = max(620, min(largura, tela_larg - 80))
+        altura = max(460, min(altura, tela_alt - 80))
         x, y = janela.get("x"), janela.get("y")
 
         dentro_da_tela = (
@@ -461,7 +456,10 @@ class Aplicativo:
             self.config["ultimo_arquivo"] = self.documento.caminho
             self.config["ultima_pagina"] = self.visualizador.pagina_atual + 1
         self._ultimo_arquivo_salvo = self.config.get("ultimo_arquivo")
-        self._pagina_salva = int(self.config.get("ultima_pagina") or 1)
+        try:
+            self._pagina_salva = int(self.config.get("ultima_pagina") or 1)
+        except (TypeError, ValueError):
+            self._pagina_salva = 1
 
     def alternar_tela_cheia(self) -> None:
         self._em_tela_cheia = not self._em_tela_cheia
@@ -482,8 +480,12 @@ class Aplicativo:
 
     def fechar_busca(self) -> None:
         if self._id_busca is not None:
-            self.raiz.after_cancel(self._id_busca)
+            try:
+                self.raiz.after_cancel(self._id_busca)
+            except tk.TclError:
+                pass  # janela já destruída: nada a cancelar
             self._id_busca = None
+        self._busca_em_andamento = False
 
         self.motor.limpar()
         self.visualizador.limpar_realces()
@@ -501,23 +503,63 @@ class Aplicativo:
 
     def _executar_busca(self) -> None:
         self._id_busca = None
-        self.visualizador.limpar_realces()
         self.motor.limpar()
+        # Limpa os realces da busca anterior antes de varrer tudo de novo:
+        # sem isso, páginas que não têm ocorrência do termo novo ficariam com
+        # o retângulo amarelo do termo antigo.
+        self.visualizador.limpar_realces()
 
         termo = self.barra_busca.termo
         self.motor.termo = termo
         if not termo or self.documento is None:
+            self._busca_em_andamento = False
             self.barra_busca.mostrar_resultado(0, -1)
             return
 
-        total = self.motor.buscar(
-            termo,
-            ignorar_maiusculas=self.barra_busca.var_ignorar.get(),
-            palavra_inteira=self.barra_busca.var_inteira.get(),
+        # Busca fatiada: um pedaço por tique de ``after``. Cada fatia devolve o
+        # controle do mainloop, então a janela continua rolando e redesenha
+        # durante a varredura — um PDF de 2000 páginas não congela a interface.
+        self._busca_em_andamento = True
+        self._busca_opcoes = (
+            self.barra_busca.var_ignorar.get(),
+            self.barra_busca.var_inteira.get(),
         )
-        self._pintar_todos_os_realces()
-        self.barra_busca.mostrar_resultado(total, self.motor.posicao)
+        self._continuar_busca(0)
 
+    def _continuar_busca(self, offset: int) -> None:
+        self._id_busca = None
+        if not self._busca_em_andamento or self.documento is None:
+            return
+
+        ignorar, inteira = self._busca_opcoes
+        termo = self.motor.termo
+        total_paginas = self.documento.n_paginas
+
+        achados = self.documento.buscar(
+            termo,
+            ignorar_maiusculas=ignorar,
+            palavra_inteira=inteira,
+            limite_paginas=_BUSCA_PAGINAS_POR_FATIA,
+            _offset=offset,
+        )
+        if achados:
+            self.motor.resultados.extend(achados)
+            for ocorrencia in achados:
+                self.motor._por_pagina.setdefault(ocorrencia.pagina, []).append(ocorrencia)
+            if self.motor.posicao < 0:
+                self.motor.posicao = 0
+
+        proximo = offset + _BUSCA_PAGINAS_POR_FATIA
+        self.barra_busca.mostrar_resultado(self.motor.total, self.motor.posicao)
+
+        if proximo < total_paginas and len(self.motor.resultados) < _BUSCA_MAX_TOTAL:
+            self._id_busca = self.raiz.after(_BUSCA_INTERVALO_MS,
+                                             lambda: self._continuar_busca(proximo))
+            return
+
+        self._busca_em_andamento = False
+        self._pintar_todos_os_realces()
+        self.barra_busca.mostrar_resultado(self.motor.total, self.motor.posicao)
         if self.motor.ativo:
             self.visualizador.ir_para_ocorrencia(self.motor.ocorrencia_atual())
         else:
@@ -538,6 +580,7 @@ class Aplicativo:
             self._pintar_realce(anterior.pagina)
         self._pintar_realce(ocorrencia.pagina)
         self.visualizador.ir_para_ocorrencia(ocorrencia)
+        self.visualizador.pulsar_realce_atual()
         self.barra_busca.mostrar_resultado(self.motor.total, self.motor.posicao)
 
     def _realces_da_pagina(self, pagina: int) -> list:
@@ -624,16 +667,40 @@ class Aplicativo:
     def _atualizar_tudo(self) -> None:
         self._ao_mudar_pagina(self.visualizador.pagina_atual)
         self.var_zoom.set(f"{self.visualizador.zoom * 100:.0f}%")
+        # Sem documento, a cartela de boas-vindas assume a área de leitura.
+        if self.documento is None:
+            self.estado_vazio.mostrar()
+        else:
+            self.estado_vazio.esconder()
+
+    def abrir_popover_zoom(self, rotulo) -> None:
+        """Abre/fecha o popover de zoom ancorado ao rótulo."""
+        self.popover_zoom.alternar(rotulo)
+
+    def _ao_progresso(self, fracao: float) -> None:
+        """Redesenha a barra de progresso de leitura (0..1)."""
+        if fracao == self._progresso_fracao:
+            return
+        self._progresso_fracao = fracao
+        try:
+            self._barra_progresso.delete("all")
+            largura = self._barra_progresso.winfo_width()
+        except tk.TclError:
+            return
+        if largura > 1 and fracao > 0:
+            self._barra_progresso.create_rectangle(
+                0, 0, max(2, largura * fracao), 3,
+                fill=tema.tema_ativo.acento, width=0)
 
     # ------------------------------------------------------------------ #
     # Ajuda
     # ------------------------------------------------------------------ #
 
     def mostrar_atalhos(self) -> None:
-        mostrar_lista(self.raiz, "Atalhos de teclado", ATALHOS)
+        mostrar_lista(self.raiz, "Atalhos de teclado", menus.ATALHOS)
 
     def mostrar_sobre(self) -> None:
-        from . import __version__
+        from .. import __version__
 
         messagebox.showinfo(
             f"Sobre o {TITULO}",
@@ -646,7 +713,12 @@ class Aplicativo:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Ponto de entrada. Aceita um caminho de PDF como argumento."""
+    """Ponto de entrada. Aceita um caminho de PDF como argumento.
+
+    Fica num laço para permitir a troca de tema: ``trocar_tema`` sinaliza
+    reconstrução e sai do mainloop com ``quit()`` (sem destruir o interpretador),
+    e aqui a janela é remontada na mesma raiz com o tema novo.
+    """
     argumentos = list(sys.argv[1:] if argv is None else argv)
     arquivo = argumentos[0] if argumentos else None
 
@@ -656,6 +728,13 @@ def main(argv: list[str] | None = None) -> int:
     if "vista" in estilo.theme_names():
         estilo.theme_use("vista")
 
-    Aplicativo(raiz, arquivo)
-    raiz.mainloop()
-    return 0
+    while True:
+        # Aplicativo aplica o tema salvo e reaplica os estilos ttk (aplicar_estilos
+        # já cobre o cromo raiz "."), então cada volta do laço nasce com o tema certo.
+        app = Aplicativo(raiz, arquivo, estilo=estilo)
+        raiz.mainloop()
+        if not app._reiniciar:
+            return 0
+        reabrir = app._reabrir
+        app._desmontar()
+        arquivo = reabrir

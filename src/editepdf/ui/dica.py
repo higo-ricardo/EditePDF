@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import tkinter as tk
 
+from editepdf.ui.estilos import tema
+
 ATRASO = 600  # ms antes de mostrar
 
 
@@ -40,9 +42,9 @@ class Dica:
         janela.overrideredirect(True)
         janela.attributes("-topmost", True)
         tk.Label(
-            janela, text=texto, bg="#ffffe1", fg="#1c1c1c",
+            janela, text=texto, bg=tema.tema_ativo.dica_fundo, fg=tema.tema_ativo.dica_texto,
             relief=tk.SOLID, borderwidth=1, padx=7, pady=4,
-            font=("Segoe UI", 8),
+            font=tema.tema_ativo.fonte,
         ).pack()
 
         try:
@@ -75,5 +77,8 @@ class Dica:
                 pass
             self._id = None
         if self._janela is not None:
-            self._janela.destroy()
+            try:
+                self._janela.destroy()
+            except tk.TclError:
+                pass  # app já destruída: nada a esconder
             self._janela = None

@@ -45,6 +45,14 @@ _CACHE_PALAVRAS = 8
 # Nº máximo de ocorrências devolvidas por busca (protege a interface).
 _MAX_OCORRENCIAS = 5000
 
+# Teto do termo de busca: um "Ctrl+V" de 1 MB viraria um regex de 1 MB
+# varrendo todas as páginas. Corta na entrada.
+_MAX_CHARS_TERMO = 200
+
+# Teto de caracteres extraídos por página: sem isso um PDF fuzzado com
+# 500k chars sem espaço vira 500k chamadas FFI get_charbox (travamento).
+_MAX_CHARS_PAGINA = 200_000
+
 # Duas palavras entram na mesma linha se a base delas diferir menos que isto
 # (em pontos). Cobre variação de fontes e de baselines dentro de uma linha.
 _TOLERANCIA_LINHA = 2.5
@@ -184,7 +192,11 @@ class Documento:
             raise
 
         self._doc = doc
-        self.n_paginas = len(doc)
+        try:
+            self.n_paginas = len(doc)
+        except Exception:
+            doc.close()  # len() falhou (PDF malformado): não vaza o handle
+            raise
         self._cache: OrderedDict[int, _PaginaEmCache] = OrderedDict()
         self._dimensoes: list[tuple[float, float]] | None = None
 
@@ -208,6 +220,9 @@ class Documento:
         except Exception:  # metadados malformados não impedem a leitura
             meta = {}
         titulo = (meta.get("Title") or "").strip()
+        # Metadado vem do arquivo: filtra controles/bidi que permitem
+        # spoofing da barra de título (ex. "\n", U+202E) e limita o tamanho.
+        titulo = "".join(c for c in titulo if c.isprintable()).strip()[:120]
         return titulo or Path(self.caminho).stem
 
     # ------------------------------------------------------------------ #
@@ -292,6 +307,13 @@ class Documento:
         """Renderiza a página como imagem RGB no tamanho exato do zoom."""
         destino = self.tamanho(indice, zoom)
 
+        # Teto absoluto no destino: página A0 com zoom 10x daria ~14k x 20k
+        # px (~800 MB RGB) antes mesmo do resize. Encolhe o destino.
+        pixels = destino[0] * destino[1]
+        if pixels > _LIMITE_PIXELS:
+            fator = (_LIMITE_PIXELS / pixels) ** 0.5
+            destino = (max(1, int(destino[0] * fator)), max(1, int(destino[1] * fator)))
+
         # Superamostragem: renderiza acima do tamanho final e reduz com
         # LANCZOS, para o texto continuar nítido mesmo com zoom pequeno.
         escala = min(3.0, max(1.0, 1.6 / zoom))
@@ -359,9 +381,17 @@ class Documento:
         *,
         ignorar_maiusculas: bool = True,
         palavra_inteira: bool = False,
+        limite_paginas: int | None = None,
+        _offset: int = 0,
     ) -> list[Ocorrencia]:
-        """Procura ``termo`` em todas as páginas e devolve os retângulos."""
-        termo = termo.strip()
+        """Procura ``termo`` em todas as páginas e devolve os retângulos.
+
+        ``limite_paginas`` / ``_offset`` permitem fatiar a busca: a interface usa
+        isso para varrer o documento em pedaços e devolver o controle do
+        ``mainloop`` entre eles, em vez de travar a janela por minutos num PDF
+        de milhares de páginas.
+        """
+        termo = termo.strip()[:_MAX_CHARS_TERMO]
         if not termo:
             return []
 
@@ -371,8 +401,10 @@ class Documento:
         flags = re.IGNORECASE if ignorar_maiusculas else 0
         regex = re.compile(padrao, flags)
 
+        fim = self.n_paginas if limite_paginas is None else min(
+            self.n_paginas, _offset + limite_paginas)
         achados: list[Ocorrencia] = []
-        for indice in range(self.n_paginas):
+        for indice in range(_offset, fim):
             pagina = self.indice_texto(indice)
             if not pagina.texto:
                 continue
@@ -414,6 +446,12 @@ def _extrair_palavras(pagina, tamanho: tuple[float, float]) -> list[tuple]:
     try:
         texto = pagina_texto.get_text_range()
         total = len(texto)
+
+        # PDF fuzzado / sem espaços pode ter 500k+ chars numa "palavra":
+        # cada char viraria uma chamada FFI get_charbox. Trunca a extração.
+        if total > _MAX_CHARS_PAGINA:
+            texto = texto[:_MAX_CHARS_PAGINA]
+            total = len(texto)
 
         palavras: list[tuple] = []
         linha = -1

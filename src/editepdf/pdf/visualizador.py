@@ -22,19 +22,13 @@ from .selecao import (
     normalizar,
     palavra_em,
 )
-from .tema import (
-    AGUARDANDO,
-    ESPACO_ENTRE_PAGINAS,
-    ESPACO_FUNDO,
-    FAIXA,
-    FUNDO,
-    REALCE,
-    REALCE_ATUAL,
-    REALCE_ATUAL_BORDA,
-    REALCE_BORDA,
-    SELECAO,
-    SELECAO_BORDA,
-)
+from editepdf.ui.estilos import tema
+from editepdf.ui.estilos.tokens import ESPACO
+
+# Métricas estruturais de layout: não variam entre temas, vêm da escala de
+# tokens. As cores de fundo/realce/seleção vêm de tema.tema_ativo (papel).
+ESPACO_ENTRE_PAGINAS = ESPACO[3]
+ESPACO_FUNDO = ESPACO[4]
 
 # Páginas montadas além do campo de visão, para o arraste não "piscar".
 MARGEM = 2
@@ -59,12 +53,14 @@ class PaginaVista:
 class Visualizador(tk.Frame):
     """Área de leitura."""
 
-    def __init__(self, master, *, ao_mudar_pagina=None, ao_aviso=None, ao_zoom=None):
-        super().__init__(master, bg=FUNDO)
+    def __init__(self, master, *, ao_mudar_pagina=None, ao_aviso=None, ao_zoom=None,
+                 ao_progresso=None):
+        super().__init__(master, bg=tema.tema_ativo.palco)
 
         self._ao_mudar_pagina = ao_mudar_pagina or (lambda *_: None)
         self._ao_aviso = ao_aviso or (lambda mensagem: None)
         self._ao_zoom = ao_zoom or (lambda: None)
+        self._ao_progresso = ao_progresso or (lambda _fracao: None)
 
         self.documento: Documento | None = None
         self.zoom = 1.0
@@ -82,6 +78,9 @@ class Visualizador(tk.Frame):
         self._arrasto: tuple[int, float, float] | None = None
         self._banda: tuple[int, int] | None = None
         self._id_render: str | None = None
+        self._id_pulso: str | None = None
+        self._item_realce_atual: int | None = None
+        self._realce_atual_pagina: int | None = None
         self._ultima_pagina_notificada = -1
 
         # "largura" e "pagina": o zoom se refaz sozinho quando a janela muda de
@@ -105,13 +104,13 @@ class Visualizador(tk.Frame):
         self._barra_x = tk.Scrollbar(self, orient=tk.HORIZONTAL, command=self._rolar_x)
         self._barra_x.grid(row=1, column=0, sticky="ew")
 
-        self._tela = tk.Canvas(self, bg=FUNDO, highlightthickness=0, bd=0,
+        self._tela = tk.Canvas(self, bg=tema.tema_ativo.palco, highlightthickness=0, bd=0,
                                xscrollcommand=self._barra_x.set, yscrollcommand=self._barra_y.set)
         self._tela.grid(row=0, column=0, sticky="nsew")
         self.grid_rowconfigure(0, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
-        self._fundo = tk.Frame(self._tela, bg=FUNDO)
+        self._fundo = tk.Frame(self._tela, bg=tema.tema_ativo.palco)
         self._janela = self._tela.create_window(0, 0, anchor=tk.NW, window=self._fundo)
 
         self._tela.bind("<Configure>", self._ao_redimensionar)
@@ -260,7 +259,7 @@ class Visualizador(tk.Frame):
         largura, altura = self._medidas[indice]
         # Cinza enquanto a página não é desenhada: branco daria a impressão
         # de que o conteúdo já carregou.
-        tela = tk.Canvas(self._fundo, width=largura, height=altura, bg=AGUARDANDO,
+        tela = tk.Canvas(self._fundo, width=largura, height=altura, bg=tema.tema_ativo.aguardando,
                          highlightthickness=0, bd=0, takefocus=0)
         item = tela.create_image(0, 0, anchor=tk.NW)
 
@@ -361,7 +360,7 @@ class Visualizador(tk.Frame):
             vista.tela.create_text(
                 20, 20, anchor=tk.NW,
                 text="Não foi possível desenhar esta página.",
-                fill="#a00000", width=largura,
+                fill=tema.tema_ativo.erro, width=largura,
             )
             vista.carregada = True
         except tk.TclError:
@@ -419,10 +418,12 @@ class Visualizador(tk.Frame):
         significa um callback disparando contra uma aplicação destruída.
         """
         self._parar_render()
+        self._parar_pulso()
 
     def destroy(self) -> None:
         """Cancela os laços pendentes antes de fechar os widgets."""
         self._parar_render()
+        self._parar_pulso()
         super().destroy()
 
     def _parar_render(self) -> None:
@@ -433,6 +434,45 @@ class Visualizador(tk.Frame):
                 pass
             self._id_render = None
 
+    def _parar_pulso(self) -> None:
+        if self._id_pulso is not None:
+            try:
+                self.after_cancel(self._id_pulso)
+            except tk.TclError:
+                pass
+            self._id_pulso = None
+
+    def pulsar_realce_atual(self) -> None:
+        """Pisca o destaque da ocorrência atual ao navegar, sutilmente.
+
+        Lê o item a cada tique, porque um repinte (rolagem) recria o retângulo.
+        Se o item sumir (página fora de vista), o pulso segue sem mexer nele —
+        nunca levanta erro.
+        """
+        self._parar_pulso()
+        normal = tema.tema_ativo.realce_ativo
+        claro = tema.tema_ativo.realce_pulso
+        passos = [(claro, 240), (normal, 160), (claro, 160), (normal, 0)]
+
+        def proximo(passo: int = 0) -> None:
+            if passo >= len(passos):
+                self._id_pulso = None
+                return
+            cor, ms = passos[passo]
+            if self._item_realce_atual is not None and self._realce_atual_pagina is not None:
+                vista = self._vistas.get(self._realce_atual_pagina)
+                if vista is not None:
+                    try:
+                        vista.tela.itemconfig(self._item_realce_atual, fill=cor)
+                    except tk.TclError:
+                        pass  # item ou canvas já destruído
+            try:
+                self._id_pulso = self.after(ms, lambda: proximo(passo + 1))
+            except tk.TclError:
+                self._id_pulso = None
+
+        proximo(0)
+
     def _ao_roda_horizontal(self, evento) -> str:
         passos = -1 if evento.delta > 0 else 1
         self._tela.xview_scroll(passos * 3, "units")
@@ -442,6 +482,16 @@ class Visualizador(tk.Frame):
         self._garantir_visiveis()
         self._agendar_render()
         self._notificar_pagina()
+        self._notificar_progresso()
+
+    def _notificar_progresso(self) -> None:
+        """Informa a fração lida (0..1) do documento, para a barra de progresso."""
+        visivel = self._tela.winfo_height()
+        if self._altura_total <= visivel or visivel <= 0:
+            fracao = 0.0
+        else:
+            fracao = self._tela.canvasy(0) / (self._altura_total - visivel)
+        self._ao_progresso(max(0.0, min(1.0, fracao)))
 
     def _rolar_para(self, x: float | None = None, y: float | None = None) -> None:
         # Atenção: no Tk, ``moveto(f)`` posiciona o topo em ``f * altura_total``
@@ -655,7 +705,7 @@ class Visualizador(tk.Frame):
         self._limpar_selecao()
         self._banda = (indice, vista.tela.create_rectangle(
             evento.x, evento.y, evento.x, evento.y,
-            outline=FAIXA, dash=(4, 3), width=1.5))
+            outline=tema.tema_ativo.faixa, dash=(4, 3), width=1.5))
 
     def _arrastar_movimento(self, evento) -> None:
         if self._arrasto is None:
@@ -792,7 +842,10 @@ class Visualizador(tk.Frame):
             return
 
         for item in vista.itens_selecao:
-            vista.tela.delete(item)
+            try:
+                vista.tela.delete(item)
+            except tk.TclError:
+                pass  # canvas já destruído durante o teardown
         vista.itens_selecao.clear()
 
         if self._pagina_selecionada != pagina:
@@ -804,8 +857,8 @@ class Visualizador(tk.Frame):
         """Desenha a seleção na tela, por cima dos realces de busca."""
         for x0, y0, x1, y1 in self._rects_selecao:
             item = vista.tela.create_rectangle(
-                x0, y0, x1, y1, fill=SELECAO, stipple="gray50",
-                outline=SELECAO_BORDA, width=0.5)
+                x0, y0, x1, y1, fill=tema.tema_ativo.selecao,
+                outline=tema.tema_ativo.selecao_borda, width=0.5)
             vista.itens_selecao.append(item)
 
     def _publicar_selecao(self, texto: str) -> None:
@@ -820,11 +873,16 @@ class Visualizador(tk.Frame):
         texto = self._texto_selecionado if texto is None else texto
         if not texto:
             return False
-        self.clipboard_clear()
-        self.clipboard_append(texto)
-        # Em Windows o clipboard pertence ao processo; enquanto o leitor estiver
-        # aberto, a cópia continua válida.
-        self.update_idletasks()
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(texto)
+            # Em Windows o clipboard pertence ao processo; enquanto o leitor estiver
+            # aberto, a cópia continua válida.
+            self.update_idletasks()
+        except tk.TclError:
+            # Outro app travou o clipboard: avisa em vez de quebrar a seleção.
+            self._ao_aviso("Não consegui acessar a área de transferência.")
+            return False
         return True
 
     # ------------------------------------------------------------------ #
@@ -846,20 +904,28 @@ class Visualizador(tk.Frame):
             return
 
         for item in vista.itens_busca:
-            vista.tela.delete(item)
+            try:
+                vista.tela.delete(item)
+            except tk.TclError:
+                pass  # canvas já destruído durante o teardown
         vista.itens_busca.clear()
+        self._item_realce_atual = None
 
         for caixa, eh_atual in self._realces.get(indice, ()):
             x0, y0, x1, y1 = caixa
             # Realce pontilhado: cobre a ocorrência sem esconder o texto.
             if eh_atual:
                 item = vista.tela.create_rectangle(
-                    x0, y0, x1, y1, fill=REALCE_ATUAL, stipple="gray50",
-                    outline=REALCE_ATUAL_BORDA, width=1.5)
+                    x0, y0, x1, y1, fill=tema.tema_ativo.realce_ativo,
+                    outline=tema.tema_ativo.realce_ativo_borda, width=1.5)
+                # Guarda a referência para o pulso de navegação. Um repinte
+                # recria o item, então o pulso lê este valor a cada tique.
+                self._item_realce_atual = item
+                self._realce_atual_pagina = indice
             else:
                 item = vista.tela.create_rectangle(
-                    x0, y0, x1, y1, fill=REALCE, stipple="gray50",
-                    outline=REALCE_BORDA, width=0.8)
+                    x0, y0, x1, y1, fill=tema.tema_ativo.realce,
+                    outline=tema.tema_ativo.realce_borda, width=0.8)
             vista.itens_busca.append(item)
 
         # A seleção do usuário fica acima dos realces de busca.

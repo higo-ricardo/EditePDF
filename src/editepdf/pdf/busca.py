@@ -124,12 +124,13 @@ class BarraBusca(ttk.Frame):
         self.btn_anterior.pack(side=tk.LEFT)
 
         self.btn_proximo = ttk.Button(self, text="Próximo ▶", width=11, command=self._proximo)
-        self.btn_proximo.pack(side=tk.LEFT, padx=(4, 10))
+        self.btn_proximo.pack(side=tk.LEFT, padx=(4, 6))
 
-        ttk.Checkbutton(self, text="Ignorar maiúsculas", variable=self.var_ignorar,
-                        command=self._rebuscar).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Checkbutton(self, text="Palavra inteira", variable=self.var_inteira,
-                        command=self._rebuscar).pack(side=tk.LEFT)
+        # As duas opções de busca (ignorar maiúsculas, palavra inteira) ficavam
+        # inline e engordavam a barra. Agora moram num menu "⋮ Opções": a linha
+        # passa a ter campo + ◀ ▶ + contador + ⋮ + ✕.
+        self.btn_opcoes = ttk.Button(self, text="⋮", width=3, command=self._abrir_opcoes)
+        self.btn_opcoes.pack(side=tk.LEFT)
 
         self.var_status = tk.StringVar(value="")
         ttk.Label(self, textvariable=self.var_status, width=18,
@@ -145,6 +146,20 @@ class BarraBusca(ttk.Frame):
         self.var_termo.trace_add("write", lambda *_: self._ao_texto_alterado())
         self.var_ignorar.trace_add("write", lambda *_: self._rebuscar())
         self.var_inteira.trace_add("write", lambda *_: self._rebuscar())
+
+    def _abrir_opcoes(self) -> None:
+        """Abre o menu de opções de busca ancorado ao botão ⋮."""
+        menu = tk.Menu(self, tearoff=False)
+        menu.add_checkbutton(label="Ignorar maiúsculas",
+                             variable=self.var_ignorar, command=self._rebuscar)
+        menu.add_checkbutton(label="Palavra inteira",
+                             variable=self.var_inteira, command=self._rebuscar)
+        try:
+            x = self.btn_opcoes.winfo_rootx()
+            y = self.btn_opcoes.winfo_rooty() + self.btn_opcoes.winfo_height()
+        except tk.TclError:
+            return
+        menu.tk_popup(x, y)
 
     def _selecionar_texto_da_entrada(self, evento) -> str:
         evento.widget.selection_range(0, tk.END)

@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from editepdf.documento import Documento, ErroSenha, Rect  # noqa: E402
+from editepdf.pdf.documento import Documento, ErroSenha, Rect  # noqa: E402
 
 FALHAS = []
 ZOOM = 2.0

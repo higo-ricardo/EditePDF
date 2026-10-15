@@ -189,6 +189,56 @@ continua se comportando. Nenhum teste depende de biblioteca externa.
 - A seleção segue um retângulo: ao arrastar atravessando várias linhas, entram
   as palavras que o retângulo toca, como na maioria dos leitores simples.
 
+## Arquitetura de pastas (design system)
+
+O projeto foi reorganizado por **domínios** com uma separação de responsabilidades de três camadas: núcleo do aplicativo, interface e lógica de PDF.
+
+```
+src/editepdf/                    →  NEW ROOT
+├── core/                         ← domínio: núcleo do app
+│   ├── __init__.py
+│   ├── app.py                    ← Aplicativo (main gui loop, troca_tema, gerenciamento global)
+│   ├── abertura.py               ← abrir/arquivos/recentes/senha
+│   └── config.py                 ← carregar/guardar config.json
+│
+├── ui/                           ← domínio: interface
+│   ├── __init__.py
+│   ├── menus.py                  ← menus, sub-menus, atalhos
+│   ├── barra_ferramentas.py      ← toolbar
+│   ├── barra_status.py           ← statusbar (progresso, página)
+│   ├── estado_vazio.py           ← tela inicial
+│   ├── popover_zoom.py         ← zoom popover
+│   ├── dialogo.py                ← diálogo genérico de entrada
+│   ├── dica.py                   ← dicas de uso
+│   └── estilos/                  ← subdomínio: tokens + tema
+│       ├── __init__.py           ← re-exporta TODOS os tokens e Tema
+│       ├── tokens.py
+│       └── tema.py
+│
+├── pdf/                          ← domínio: logica de documento
+│   ├── __init__.py
+│   ├── documento.py
+│   ├── busca.py
+│   ├── selecao.py
+│   └── visualizador.py           ← visualiza pagina (canvas)
+│
+├── widgets/                      ← domínio: componentes reusaveis
+│   ├── __init__.py
+│   ├── base.py
+│   ├── botao.py
+│   └── icone.py
+│
+└── main.py                       ← entry point (tambem mantem imports antigos via __init__.py)
+```
+
+Fluxo de imports após a mudança:
+```python
+from editepdf.core.app import Aplicativo
+from editepdf.pdf.documento import Documento
+from editepdf.ui.menus import montar_menu
+from editepdf.ui.estilos import tema_ativo
+```
+
 ## Licença
 
 Este programa é **software proprietário** e sua distribuição é regida pelo

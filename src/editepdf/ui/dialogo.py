@@ -5,6 +5,8 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+from editepdf.ui.estilos import tema
+
 
 class _Resposta:
     """Guarda o que o usuário respondeu no diálogo."""
@@ -24,16 +26,18 @@ def pedir_senha(pai: tk.Misc, nome_arquivo: str) -> str | None:
     janela.title("Senha necessária")
     janela.transient(pai)
     janela.resizable(False, False)
-    janela.configure(bg="#f2f2f2")
+    janela.configure(bg=tema.tema_ativo.superficie)
 
     marco = ttk.Frame(janela, padding=16)
     marco.pack(fill=tk.BOTH, expand=True)
 
-    ttk.Label(marco, text="🔒", font=("Segoe UI", 22)).pack()
+    # "Segoe UI Symbol" traz o cadeado monocromático; com "Segoe UI" o Windows
+    # entregaria o emoji colorido, fora do lugar num diálogo sóbrio.
+    ttk.Label(marco, text="🔒", font=(tema.tema_ativo.familia_icone, 22)).pack()
     ttk.Label(
         marco,
         text=f"“{nome_arquivo}” está protegido por senha.",
-        font=("Segoe UI", 9),
+        font=tema.tema_ativo.fonte,
     ).pack(pady=(4, 12))
 
     var = tk.StringVar()
@@ -82,7 +86,7 @@ def pedir_numero(
     ttk.Label(marco, text=mensagem).pack(anchor=tk.W, pady=(0, 8))
 
     var = tk.StringVar(value=str(valor_inicial))
-    entrada = ttk.Entry(marco, textvariable=var, width=10, justify=tk.RIGHT, font=("Segoe UI", 12))
+    entrada = ttk.Entry(marco, textvariable=var, width=10, justify=tk.RIGHT, font=tema.tema_ativo.fonte_grande)
     entrada.pack(anchor=tk.W)
     entrada.select_range(0, tk.END)
     entrada.focus_set()
@@ -124,17 +128,17 @@ def mostrar_lista(pai: tk.Misc, titulo: str, itens: list[tuple[str, str]]) -> No
     moldura = ttk.Frame(janela, padding=10)
     moldura.pack(fill=tk.BOTH, expand=True)
 
-    texto = tk.Text(moldura, wrap=tk.NONE, relief=tk.FLAT, background="#f2f2f2",
-                    font=("Segoe UI", 9), padx=6, pady=6)
+    texto = tk.Text(moldura, wrap=tk.NONE, relief=tk.FLAT, background=tema.tema_ativo.papel,
+                    font=tema.tema_ativo.fonte, padx=6, pady=6)
     barra = ttk.Scrollbar(moldura, orient=tk.VERTICAL, command=texto.yview)
     texto.configure(yscrollcommand=barra.set)
     barra.pack(side=tk.RIGHT, fill=tk.Y)
     texto.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-    texto.tag_configure("titulo", font=("Segoe UI", 9, "bold"), foreground="#1b4a94",
-                        spacing1=8, spacing3=4)
-    texto.tag_configure("tecla", font=("Consolas", 9))
-    texto.tag_configure("descricao", foreground="#3a3a3a")
+    texto.tag_configure("titulo", font=tema.tema_ativo.fonte_forte,
+                        foreground=tema.tema_ativo.acento, spacing1=8, spacing3=4)
+    texto.tag_configure("tecla", font=tema.tema_ativo.fonte_numero)
+    texto.tag_configure("descricao", foreground=tema.tema_ativo.texto_primario)
 
     for tecla, descricao in itens:
         if not tecla and descricao:

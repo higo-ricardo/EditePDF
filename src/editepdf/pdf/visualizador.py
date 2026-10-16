@@ -23,12 +23,11 @@ from .selecao import (
     palavra_em,
 )
 from editepdf.ui.estilos import tema
-from editepdf.ui.estilos.tokens import ESPACO
 
 # Métricas estruturais de layout: não variam entre temas, vêm da escala de
-# tokens. As cores de fundo/realce/seleção vêm de tema.tema_ativo (papel).
-ESPACO_ENTRE_PAGINAS = ESPACO[3]
-ESPACO_FUNDO = ESPACO[4]
+# tokens via tema (camada 2). Componente nunca importa tokens direto (ds.md).
+ESPACO_ENTRE_PAGINAS = tema.tema_ativo.espaco_entre_paginas
+ESPACO_FUNDO = tema.tema_ativo.espaco_fundo
 
 # Páginas montadas além do campo de visão, para o arraste não "piscar".
 MARGEM = 2
@@ -217,6 +216,47 @@ class Visualizador(tk.Frame):
 
         for indice, vista in self._vistas.items():
             vista.tela.place(x=self._posicao_x(indice), y=self._posicoes[indice])
+
+    def remedir_geometria(self) -> None:
+        """Refaz o layout depois que a geometria das páginas mudou.
+
+        Ponto único de coerência com ``Documento``. Girar uma página troca a
+        largura pela altura, o que muda a altura do documento inteiro, a
+        posição de todas as páginas seguintes e o tamanho das telas já montadas
+        — que ficariam com a proporção amassada se continuassem vivas.
+
+        Só ``carregar`` e este método montam as telas do zero; ``definir_zoom``
+        não serve, porque com o mesmo zoom ele retorna sem refazer nada.
+        """
+        if self.documento is None:
+            return
+
+        # Âncora: a página no topo da tela e quantos pixels dela estão à
+        # mostra. Girar troca a altura das páginas acima, então voltar à mesma
+        # posição em pixels mostraria outra página — o usuário perderia o lugar
+        # no documento sem nenhum aviso.
+        pagina = self.pagina_atual
+        deslocamento = self._tela.canvasy(0) - self._posicoes[pagina] if self._posicoes else 0
+
+        self._descartar_todas()
+        self._remedir()
+        self._posicionar()
+        # _rolar_para encerra o serviço: cria as telas visíveis, agenda o
+        # render e atualiza a barra de status e a de progresso.
+        self._rolar_para(y=self._posicoes[pagina] + deslocamento)
+
+    def girar(self, indices: list[int], angulo: int, *, relativo: bool = False) -> list[int]:
+        """Gira as páginas indicadas e devolve as orientações finais.
+
+        Operação de visualização: mexe só na memória do documento. Gravar é
+        outro passo, explícito, em ``Documento.salvar`` — é o que mantém a
+        rotação reversível e sem risco para o arquivo do usuário.
+        """
+        if self.documento is None or not indices:
+            return []
+        angulos = [self.documento.girar(i, angulo, relativo=relativo) for i in indices]
+        self.remedir_geometria()
+        return angulos
 
     # ------------------------------------------------------------------ #
     # Páginas visíveis (criação e descarte preguiçosos)

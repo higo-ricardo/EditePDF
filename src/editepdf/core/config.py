@@ -13,7 +13,7 @@ _PADRAO: dict = {
     "recentes": [],
     "ultimo_arquivo": None,
     "ultima_pagina": 1,
-    "tema": "claro",
+    "tema": "escuro",
     "janela": {"largura": 1100, "altura": 820, "x": None, "y": None},
 }
 
@@ -62,7 +62,7 @@ def carregar() -> dict:
     config["ultima_pagina"] = _inteiro(dados.get("ultima_pagina"), 1, 1, 100_000)
 
     tema = dados.get("tema")
-    config["tema"] = tema if tema in TEMAS_VALIDOS else "claro"
+    config["tema"] = tema if tema in TEMAS_VALIDOS else "escuro"
 
     janela = dados.get("janela")
     if isinstance(janela, dict):

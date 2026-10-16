@@ -47,6 +47,9 @@ jobs:
       - name: Testar a camada de PDF
         run: python tests/testar_documento.py
 
+      - name: Testar a arquitetura (regras de AST e do design system)
+        run: python tests/test_arquitetura.py
+
   interface:
     name: interface
     runs-on: windows-latest
@@ -94,18 +97,33 @@ jobs:
       - name: Gerar o .exe
         run: python -m PyInstaller EditePDF.spec --noconfirm --clean
 
-      - name: Conferir o resultado
+      - name: Conferir o resultado (smoke test)
         shell: pwsh
         run: |
           $exe = "dist/EditePDF.exe"
           if (-not (Test-Path $exe)) { throw "dist/EditePDF.exe nao foi gerado" }
           $mb = [math]::Round((Get-Item $exe).Length / 1MB, 2)
           Write-Host "EditePDF.exe gerado com $mb MB"
-          # Se o motor do PDFium nao entrar, o .exe abre e falha ao abrir
-          # um PDF — erro so visivel em tempo de execucao. Checar aqui.
-          $temPdfium = (Get-ChildItem build -Recurse -Filter pdfium.dll -ErrorAction SilentlyContinue).Count
-          if ($temPdfium -eq 0) { throw "pdfium.dll nao foi embutido no pacote" }
-          Write-Host "pdfium.dll presente no pacote"
+
+          # Recurso de versao/fabricante (Propriedades -> Detalhes).
+          $vi = (Get-Item $exe).VersionInfo
+          if ([string]::IsNullOrWhiteSpace($vi.ProductVersion)) {
+            throw "o .exe nao tem recurso de versao"
+          }
+          Write-Host "versao: $($vi.ProductVersion) / $($vi.CompanyName)"
+
+          # A verificacao ANTERIOR procurava pdfium.dll em build/ e estava
+          # errada: no formato onefile a DLL viaja DENTRO do pacote e nao
+          # aparece la. A unica prova confiavel e rodar o binario. O app roda
+          # headless com --autoteste (abre o PDF e rasteriza a 1a pagina, sem
+          # janela). Start-Process -Wait e obrigatorio: um .exe console=False
+          # nao e aguardado por "&", e o exit code sairia sempre 0.
+          $p = Start-Process -FilePath $exe `
+            -ArgumentList "--autoteste", "tests/exemplo.pdf" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            throw "autoteste falhou (codigo $($p.ExitCode)): o PDFium nao carregou"
+          }
+          Write-Host "autoteste OK: PDFium carregou e renderizou"
 
       - name: Guardar o executavel
         uses: actions/upload-artifact@v4

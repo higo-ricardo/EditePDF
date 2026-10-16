@@ -4,7 +4,12 @@ Responsabilidades:
   * abrir/fechar o documento (com suporte a senha);
   * renderizar páginas em imagens (com superamostragem para ficar nítido);
   * expor as palavras de uma página em coordenadas da página;
-  * procurar texto e devolver os retângulos das ocorrências.
+  * procurar texto e devolver os retângulos das ocorrências;
+  * girar páginas e gravar o resultado em outro arquivo.
+
+O giro é só de visualização: ``girar`` mexe na memória e ``salvar`` é quem
+escreve no disco. São passos separados para que a rotação, que é instantânea e
+descartável, nunca toque o arquivo do usuário por conta própria.
 
 Convenção de coordenadas
 ------------------------
@@ -68,6 +73,10 @@ _ERRO_SENHA = pdfium_raw.FPDF_ERR_PASSWORD
 
 class ErroSenha(Exception):
     """O PDF exige senha e ela não foi informada ou não confere."""
+
+
+class ErroGravacao(Exception):
+    """O PDF não pôde ser gravado (destino ocupado, sem permissão, disco cheio)."""
 
 
 @dataclass(frozen=True)
@@ -235,6 +244,10 @@ class Documento:
     def _rotacao(self, indice: int) -> int:
         return self._page(indice).get_rotation() % 360
 
+    def rotacao(self, indice: int) -> int:
+        """Orientação atual da página, em graus (0, 90, 180 ou 270)."""
+        return self._rotacao(indice)
+
     def _tamanho_nao_rotacionado(self, indice: int) -> tuple[float, float]:
         """Largura e altura da página *antes* de aplicar a rotação.
 
@@ -333,6 +346,53 @@ class Documento:
         if imagem.size != destino:
             imagem = imagem.resize(destino, Image.LANCZOS)
         return imagem
+
+    # ------------------------------------------------------------------ #
+    # Rotação e gravação
+    # ------------------------------------------------------------------ #
+
+    def girar(self, indice: int, angulo: int, *, relativo: bool = False) -> int:
+        """Gira a página e devolve a orientação final, em graus.
+
+        ``relativo=True`` soma ``angulo`` à orientação atual — é o que os botões
+        girar à esquerda/direita usam, porque girar cinco vezes seguidas precisa
+        dar 450 e não 90. ``relativo=False`` define a orientação final, que é o
+        que o diálogo em lote usa: o PDFium documenta ``set_rotation`` como
+        "absolute", e é a mesma escolha do PDF2ROTATE.
+
+        O giro acontece só na memória. Nada toca o disco até ``salvar()``.
+        """
+        alvo = self._rotacao(indice) + angulo if relativo else angulo
+        # /Rotate só existe em múltiplos de 90. Arredonda para o mais próximo
+        # para não gravar um valor não conformante se alguém passar 45.
+        alvo = int(round(alvo / 90.0)) * 90 % 360
+
+        self._page(indice).set_rotation(alvo)
+
+        # Girar 90/270 troca a largura pela altura, então a medida cacheada da
+        # página ficou errada. Aqui não basta descartar o cache inteiro: girar
+        # 5.000 páginas uma a uma reconstruiria a lista 5.000 vezes (25 milhões
+        # de chamadas FFI). Só a entrada que mudou é refeita — O(1).
+        #
+        # Sem esta correção o defeito é visível, não sutil: render() dimensiona o
+        # destino por tamanho() e reescalaria o bitmap já girado, amassando a
+        # página (medido: 90° rendia 595x842 esticados em vez de 842x595).
+        if self._dimensoes is not None:
+            self._dimensoes[indice] = self._page(indice).get_size()
+        return alvo
+
+    def salvar(self, destino: str | Path) -> None:
+        """Grava o documento em ``destino``, com os giros da sessão.
+
+        Regrava o arquivo inteiro, então assinatura digital e carimbo de tempo
+        não sobrevivem — quem chama precisa avisar isso, porque o usuário não tem
+        como saber. A senha, ao contrário, é preservada pelo PDFium: o arquivo
+        continua exigindo-a depois de gravado.
+        """
+        try:
+            self._doc.save(str(Path(destino).expanduser()))
+        except Exception as erro:
+            raise ErroGravacao(f"Não foi possível gravar o arquivo: {erro}") from erro
 
     # ------------------------------------------------------------------ #
     # Texto

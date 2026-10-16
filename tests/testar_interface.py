@@ -15,7 +15,7 @@ sys.path.insert(0, str(RAIZ / "src"))
 
 import tkinter as tk  # noqa: E402
 
-from editepdf.core.app import Aplicativo  # noqa: E402
+from editepdf.core.app import Aplicativo, autoteste  # noqa: E402
 
 FALHAS = []
 EXEMPLO = Path(__file__).with_name("exemplo.pdf")
@@ -274,6 +274,38 @@ def testar_encerramento() -> None:
            ruido.strip().splitlines()[0] if ruido.strip() else "")
 
 
+def testar_intervalo() -> None:
+    """A gramática de "1-3, 7, 10-" — função pura, não precisa de janela.
+
+    Fica aqui porque pertence à camada de diálogo, mas roda antes de qualquer
+    ``Tk()``: o parser é o que tem lógica, e a janela em volta é Tk padrão.
+    """
+    from editepdf.ui.dialogo import interpretar_intervalo as interpretar
+
+    for texto, esperado in (
+        ("", list(range(12))),                # vazio = todas
+        ("1", [0]),
+        ("1-3", [0, 1, 2]),
+        ("1, 3", [0, 2]),
+        ("1;3", [0, 2]),
+        ("1-3, 7, 10-", [0, 1, 2, 6, 9, 10, 11]),
+        (" 2 - 3 ", [1, 2]),                # espaço é decorativo
+        ("3, 1", [2, 0]),                   # ordem digitada, não crescente
+        ("1-3, 1-3", [0, 1, 2]),            # repetir não muda nada
+    ):
+        obtido = interpretar(texto, 12)
+        checar(obtido == esperado, f'interpreta "{texto}"', f"{obtido} vs {esperado}")
+
+    # "10-" não está aqui de propósito: é o pedido de "até a última", e é válido.
+    for texto in ("1,,2", "abc", "0", "13", "5-3", "1-99", "1,", "-"):
+        try:
+            interpretar(texto, 12)
+            recusa = ""
+        except ValueError as erro:
+            recusa = str(erro)
+        checar(bool(recusa), f'recusa "{texto}" com mensagem', recusa[:52])
+
+
 def main() -> int:
     # Cada execução parte de um estado limpo: senão a retomada de leitura da
     # sessão anterior deixa o resultado depender da ordem em que rodou.
@@ -281,6 +313,8 @@ def main() -> int:
 
     if caminho_config().exists():
         caminho_config().unlink()
+
+    testar_intervalo()
 
     raiz = tk.Tk()
     raiz.withdraw()  # começa escondido; mostramos depois de configurar
@@ -560,6 +594,132 @@ def main() -> int:
     checar(True, "pulso do destaque não estoura")
     app._cancelar_temporizadores()
 
+    # --- rotação ------------------------------------------------------- #
+    vis.ir_para_pagina(2)
+    bombear(raiz, 0.4)
+    alvo = vis.pagina_atual
+    medidas_antes = list(vis._medidas)
+    vizinho = medidas_antes[alvo + 1]
+
+    giradas = vis.girar([alvo], 90, relativo=True)
+    checar(giradas == [90], "giro relativo devolve o ângulo final", str(giradas))
+    bombear(raiz, 0.5)
+    checar(app.documento.rotacao(alvo) == 90, "a página girou de verdade")
+    checar_tamanhos(vis, "depois do giro")
+
+    checar(vis._medidas[alvo] == medidas_antes[alvo][::-1],
+           "a tela da página girada trocou de proporção",
+           f"{medidas_antes[alvo]} -> {vis._medidas[alvo]}")
+    checar(vis._medidas[alvo + 1] == vizinho,
+           "as outras páginas mantiveram o tamanho", str(vis._medidas[alvo + 1]))
+    checar(vis.pagina_atual == alvo,
+           "o usuário continua na mesma página depois de girar",
+           f"página {vis.pagina_atual + 1}")
+    checar(any(v.carregada for v in vis._vistas.values()),
+           "as páginas voltam a ser renderizadas")
+
+    for _ in range(4):
+        vis.girar([alvo], 90, relativo=True)
+    bombear(raiz, 0.5)
+    checar(app.documento.rotacao(alvo) == 90,
+           "uma volta de 4×90° devolve o mesmo ângulo",
+           str(app.documento.rotacao(alvo)))
+    checar(vis._medidas[alvo] == medidas_antes[alvo][::-1],
+           "e a página continua girada", str(vis._medidas[alvo]))
+
+    vis.girar([alvo], -90, relativo=True)
+    bombear(raiz, 0.5)
+    checar(app.documento.rotacao(alvo) == 0, "um giro para o outro lado desfaz",
+           str(app.documento.rotacao(alvo)))
+    checar(vis._medidas[alvo] == medidas_antes[alvo],
+           "e a medida volta ao valor original", str(vis._medidas[alvo]))
+
+    # O diálogo em lote é modal: trocar a função por uma que responde o que o
+    # teste quer testa a fiação, que é o que é nosso. A janela em si é Tk padrão.
+    import editepdf.core.app as app_mod
+
+    original_dialogo = app_mod.pedir_giro
+    app_mod.pedir_giro = lambda _pai, _total, _atual: (180, [0, 1, 2])
+    app.girar_paginas()
+    app_mod.pedir_giro = original_dialogo
+    bombear(raiz, 0.5)
+
+    orientacoes = [app.documento.rotacao(i) for i in range(3)]
+    checar(orientacoes == [180, 180, 180],
+           "o giro em lote aplica o ângulo pedido", str(orientacoes))
+    checar(app.documento.rotacao(3) == 0, "e não toca nas de fora",
+           str(app.documento.rotacao(3)))
+    checar_tamanhos(vis, "depois do giro em lote")
+
+    # --- salvar como ---------------------------------------------------- #
+    pasta = Path(tempfile.mkdtemp(prefix="editepdf-salvar-"))
+    destino = pasta / "copia.pdf"
+    original_aberto = app_mod.filedialog.asksaveasfilename
+    original_confirma = app_mod.messagebox.askyesno
+    app_mod.filedialog.asksaveasfilename = lambda **_kw: str(destino)
+
+    # Recusar a confirmação tem de não gravar nada: é a rede atrás de "a
+    # rotação é sem risco".
+    app_mod.messagebox.askyesno = lambda *_a, **_kw: False
+    app.salvar_como()
+    checar(not destino.exists(), "recusar a confirmação não grava nada")
+
+    app_mod.messagebox.askyesno = lambda *_a, **_kw: True
+    app.salvar_como()
+    app_mod.filedialog.asksaveasfilename = original_aberto
+    app_mod.messagebox.askyesno = original_confirma
+
+    checar(destino.exists(), "Salvar como grava a cópia", str(destino))
+    if destino.exists():
+        from editepdf.pdf.documento import Documento as _Documento
+
+        copia = _Documento(destino)
+        checar([copia.rotacao(i) for i in range(3)] == [180, 180, 180],
+               "a cópia carrega os giros que estavam na tela",
+               str([copia.rotacao(i) for i in range(3)]))
+        checar(copia.rotacao(3) == 0, "e só eles", str(copia.rotacao(3)))
+        copia.fechar()
+        checar(_Documento(EXEMPLO).rotacao(0) == 0,
+               "o arquivo original continua sem giro")
+
+    # --- os atalhos disparam de verdade ------------------------------- #
+    # Chamar o método não prova nada sobre o teclado: o bind é outra coisa. E
+    # há uma pegadinha real aqui — com Shift, o Tk casa o keysym em MAIÚSCULA,
+    # então "Ctrl+Shift-s" era aceito no bind e nunca disparava (medido antes
+    # deste teste existir). Só um event_generate pega isso.
+    vis.ir_para_pagina(0)
+    bombear(raiz, 0.3)
+    antes = app.documento.rotacao(0)
+    # Foco explícito: event_generate entrega aos bindtags do alvo, e quem tem o
+    # foco de verdade varia com o que a suíte deixou aberto. Sem isto o teste
+    # era intermitente (medido: falhou numa execução, passou na seguinte).
+    raiz.focus_force()
+    bombear(raiz, 0.1)
+    raiz.event_generate("<Alt-Shift-Left>", when="now")
+    bombear(raiz, 0.3)
+    checar(app.documento.rotacao(0) != antes, "Alt+Shift+← gira a página",
+           f"{antes} -> {app.documento.rotacao(0)}")
+    raiz.event_generate("<Alt-Shift-Right>", when="now")
+    bombear(raiz, 0.3)
+    checar(app.documento.rotacao(0) == antes, "Alt+Shift+→ desfaz o giro",
+           str(app.documento.rotacao(0)))
+
+    atalho_salvo = pasta / "atalho.pdf"
+    original_giro = app_mod.pedir_giro
+    app_mod.pedir_giro = lambda _p, _t, _a: (90, [1])
+    app_mod.filedialog.asksaveasfilename = lambda **_k: str(atalho_salvo)
+    app_mod.messagebox.askyesno = lambda *_a, **_k: True
+    raiz.event_generate("<Control-Shift-R>", when="now")
+    raiz.event_generate("<Control-Shift-S>", when="now")
+    bombear(raiz, 0.4)
+    checar(app.documento.rotacao(1) == 90, "Ctrl+Shift+R abre o giro em lote",
+           str(app.documento.rotacao(1)))
+    checar(atalho_salvo.exists(), "Ctrl+Shift+S abre o Salvar como",
+           atalho_salvo.name)
+    app_mod.pedir_giro = original_giro
+    app_mod.filedialog.asksaveasfilename = original_aberto
+    app_mod.messagebox.askyesno = original_confirma
+
     # --- preferências e retomada de leitura ---------------------------- #
     from editepdf.core.config import caminho_config
 
@@ -593,6 +753,9 @@ def main() -> int:
                f"{app2.visualizador.zoom:.2f}")
     app2.encerrar()
 
+    # --- autoteste headless (o mesmo que o CI roda no .exe) ------------- #
+    testar_autoteste()
+
     # --- corrida no encerramento --------------------------------------- #
     testar_encerramento()
 
@@ -604,6 +767,20 @@ def main() -> int:
         return 1
     print("Todos os testes de interface passaram.")
     return 0
+
+
+def testar_autoteste():
+    """O modo headless que o CI usa para provar o empacotamento (sem janela)."""
+    with tempfile.TemporaryDirectory() as pasta:
+        copia = Path(pasta) / "exemplo.pdf"
+        copia.write_bytes(EXEMPLO.read_bytes())
+        checar(autoteste(str(copia)) == 0,
+               "autoteste abre e rasteriza um PDF")
+        checar(autoteste(str(Path(pasta) / "nao_existe.pdf")) != 0,
+               "autoteste reprova arquivo inexistente")
+        protegido = Path(__file__).with_name("protegido.pdf")
+        checar(autoteste(str(protegido)) != 0,
+               "autoteste reprova PDF com senha (sem senha)")
 
 
 if __name__ == "__main__":

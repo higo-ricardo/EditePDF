@@ -36,7 +36,7 @@ class BarraStatus(Base, tk.Frame):
         self.entrada_pagina.bind("<Escape>", lambda _e: self.entrada_pagina.focus_set())
 
         tk.Label(self, textvariable=self.var_total, bg=t.superficie,
-                 fg=t.texto_primario, font=t.fonte).pack(side=tk.LEFT, padx=(4, 0))
+                 fg=t.texto_primario, font=t.fonte_instrumento).pack(side=tk.LEFT, padx=(4, 0))
 
         self.var_mensagem = tk.StringVar()
         tk.Label(self, textvariable=self.var_mensagem, bg=t.superficie,

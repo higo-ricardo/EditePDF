@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import ttk
+
+from editepdf.ui.estilos import tema as tema_mod
 
 from .documento import Documento, Ocorrencia
 
@@ -100,11 +101,21 @@ class MotorBusca:
         return desenho
 
 
-class BarraBusca(ttk.Frame):
-    """Barra de busca, exibida no topo da janela."""
+class BarraBusca(tk.Frame):
+    """Barra de busca v2 (ds.md §3, APROVADA).
 
-    def __init__(self, master, *, ao_ir_para, ao_fechar, ao_texto_alterado):
-        super().__init__(master, padding=(8, 6))
+    Campo afundado com lupa + pílula de contador + nav por ícone + opções
+    inline + fechar. Só lê papéis de ``tema`` (nunca tokens) — a mesma
+    construção serve ao tema claro (campo branco) e ao escuro (sombrio).
+    A API é a de antes (``var_termo/ignorar/inteira/status``, ``entrada``,
+    ``btn_anterior/proximo``, ``mostrar_resultado``) para não quebrar o app.
+    """
+
+    def __init__(self, master, *, ao_ir_para, ao_fechar, ao_texto_alterado,
+                 tema=None):
+        t = tema if tema is not None else tema_mod.tema_ativo
+        super().__init__(master, bg=t.busca_barra, padx=8, pady=6)
+        self._t = t
 
         self._ao_ir_para = ao_ir_para
         self._ao_fechar = ao_fechar
@@ -115,28 +126,80 @@ class BarraBusca(ttk.Frame):
         self.var_ignorar = tk.BooleanVar(value=True)
         self.var_inteira = tk.BooleanVar(value=False)
 
-        ttk.Label(self, text="Buscar:").pack(side=tk.LEFT)
+        # Campo afundado: lupa em acento + entrada sem borda + dica de atalho.
+        self.campo = tk.Frame(self, bg=t.busca_fundo, highlightthickness=1,
+                              highlightbackground=t.busca_linha,
+                              highlightcolor=t.busca_acento, bd=0)
+        self.campo.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(self.campo, text=t.icone_lupa, bg=t.busca_fundo,
+                 fg=t.busca_acento, font=t.fonte_icone).pack(side=tk.LEFT,
+                                                             padx=(8, 2))
+        self.entrada = tk.Entry(self.campo, textvariable=self.var_termo,
+                                width=24, bg=t.busca_fundo, fg=t.busca_texto,
+                                insertbackground=t.busca_acento,
+                                selectbackground=t.busca_acento,
+                                selectforeground=t.busca_sobre_acento,
+                                relief=tk.FLAT, bd=0, highlightthickness=0,
+                                font=t.fonte)
+        self.entrada.pack(side=tk.LEFT, fill=tk.X, expand=True, pady=7)
+        tk.Label(self.campo, text="Ctrl F", bg=t.busca_fundo,
+                 fg=t.busca_secundario, font=t.fonte_numero).pack(
+                     side=tk.RIGHT, padx=(4, 8))
+        self.entrada.bind("<FocusIn>", lambda _e: self.campo.configure(
+            highlightbackground=t.busca_acento))
+        self.entrada.bind("<FocusOut>", lambda _e: self.campo.configure(
+            highlightbackground=t.busca_linha))
 
-        self.entrada = ttk.Entry(self, textvariable=self.var_termo, width=32)
-        self.entrada.pack(side=tk.LEFT, padx=(6, 6))
-
-        self.btn_anterior = ttk.Button(self, text="◀ Anterior", width=11, command=self._anterior)
-        self.btn_anterior.pack(side=tk.LEFT)
-
-        self.btn_proximo = ttk.Button(self, text="Próximo ▶", width=11, command=self._proximo)
-        self.btn_proximo.pack(side=tk.LEFT, padx=(4, 6))
-
-        # As duas opções de busca (ignorar maiúsculas, palavra inteira) ficavam
-        # inline e engordavam a barra. Agora moram num menu "⋮ Opções": a linha
-        # passa a ter campo + ◀ ▶ + contador + ⋮ + ✕.
-        self.btn_opcoes = ttk.Button(self, text="⋮", width=3, command=self._abrir_opcoes)
-        self.btn_opcoes.pack(side=tk.LEFT)
-
+        # Pílula do contador: fundo de acento com o total; some (vira texto
+        # plano) quando não há o que contar.
         self.var_status = tk.StringVar(value="")
-        ttk.Label(self, textvariable=self.var_status, width=18,
-                  anchor=tk.W).pack(side=tk.LEFT, padx=(10, 6))
+        self.rotulo_status = tk.Label(self, textvariable=self.var_status,
+                                      bg=t.busca_barra, fg=t.busca_secundario,
+                                      font=t.fonte_instrumento, padx=10, pady=2)
+        self.rotulo_status.pack(side=tk.LEFT, padx=(8, 2))
 
-        ttk.Button(self, text="✕", width=3, command=self._fechar).pack(side=tk.RIGHT)
+        self.btn_anterior = tk.Button(self, text=t.icone_anterior,
+                                      command=self._anterior, width=3,
+                                      bg=t.busca_barra, fg=t.busca_texto,
+                                      activebackground=t.busca_linha,
+                                      activeforeground=t.busca_texto,
+                                      disabledforeground=t.busca_secundario,
+                                      relief=tk.FLAT, bd=0, font=t.fonte_icone,
+                                      highlightthickness=1,
+                                      highlightbackground=t.busca_barra,
+                                      highlightcolor=t.busca_acento)
+        self.btn_anterior.pack(side=tk.LEFT)
+        self.btn_proximo = tk.Button(self, text=t.icone_proximo,
+                                     command=self._proximo, width=3,
+                                     bg=t.busca_barra, fg=t.busca_texto,
+                                     activebackground=t.busca_linha,
+                                     activeforeground=t.busca_texto,
+                                     disabledforeground=t.busca_secundario,
+                                     relief=tk.FLAT, bd=0, font=t.fonte_icone,
+                                     highlightthickness=1,
+                                     highlightbackground=t.busca_barra,
+                                     highlightcolor=t.busca_acento)
+        self.btn_proximo.pack(side=tk.LEFT)
+
+        # Opções inline (antes num menu "⋮"): ocupam menos cliques e mostram
+        # o estado sem abrir nada.
+        for texto, var, ajuda in (("Aa", self.var_ignorar, "Ignorar maiúsculas"),
+                                  ("exata", self.var_inteira, "Palavra inteira")):
+            tk.Checkbutton(self, text=texto, variable=var, bg=t.busca_barra,
+                           fg=t.busca_secundario, selectcolor=t.busca_fundo,
+                           activebackground=t.busca_barra,
+                           activeforeground=t.busca_texto, font=t.fonte,
+                           bd=0, highlightthickness=0).pack(side=tk.LEFT,
+                                                            padx=(2, 0))
+
+        tk.Button(self, text="✕", command=self._fechar, width=3,
+                  bg=t.busca_barra, fg=t.busca_secundario,
+                  activebackground=t.busca_linha,
+                  activeforeground=t.busca_texto,
+                  relief=tk.FLAT, bd=0, font=t.fonte,
+                  highlightthickness=1,
+                  highlightbackground=t.busca_barra,
+                  highlightcolor=t.busca_acento).pack(side=tk.RIGHT)
 
         self.entrada.bind("<Return>", self._enter_para_frente)
         self.entrada.bind("<Shift-Return>", self._enter_para_tras)
@@ -146,20 +209,6 @@ class BarraBusca(ttk.Frame):
         self.var_termo.trace_add("write", lambda *_: self._ao_texto_alterado())
         self.var_ignorar.trace_add("write", lambda *_: self._rebuscar())
         self.var_inteira.trace_add("write", lambda *_: self._rebuscar())
-
-    def _abrir_opcoes(self) -> None:
-        """Abre o menu de opções de busca ancorado ao botão ⋮."""
-        menu = tk.Menu(self, tearoff=False)
-        menu.add_checkbutton(label="Ignorar maiúsculas",
-                             variable=self.var_ignorar, command=self._rebuscar)
-        menu.add_checkbutton(label="Palavra inteira",
-                             variable=self.var_inteira, command=self._rebuscar)
-        try:
-            x = self.btn_opcoes.winfo_rootx()
-            y = self.btn_opcoes.winfo_rooty() + self.btn_opcoes.winfo_height()
-        except tk.TclError:
-            return
-        menu.tk_popup(x, y)
 
     def _selecionar_texto_da_entrada(self, evento) -> str:
         evento.widget.selection_range(0, tk.END)
@@ -189,12 +238,19 @@ class BarraBusca(ttk.Frame):
         self.mostrar_resultado(0, -1)
 
     def mostrar_resultado(self, total: int, posicao: int) -> None:
+        t = self._t
         if not self.termo:
             self.var_status.set("")
+            self.rotulo_status.configure(bg=t.busca_barra,
+                                         fg=t.busca_secundario)
         elif total == 0:
             self.var_status.set("Nenhuma ocorrência")
+            self.rotulo_status.configure(bg=t.busca_barra,
+                                         fg=t.busca_secundario)
         else:
             self.var_status.set(f"{posicao + 1} de {total}")
+            self.rotulo_status.configure(bg=t.busca_acento,
+                                         fg=t.busca_sobre_acento)
 
         tem_resultado = total > 0
         estado = tk.NORMAL if tem_resultado else tk.DISABLED

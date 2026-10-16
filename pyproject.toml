@@ -4,12 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "editepdf"
-version = "0.1.0"
+# A versao tem UMA fonte: src/editepdf/__init__.py (__version__). O setuptools
+# le de la por [tool.setuptools.dynamic], abaixo. Antes havia dois numeros
+# divergentes (0.1.0 aqui, 1.0.0 no pacote) — ninguem sabia qual valia.
+dynamic = ["version"]
 description = "Leitor e editor de PDF para Windows, em Python + Tkinter"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
-authors = [{ name = "[RAZÃO SOCIAL DO TITULAR]" }]
+authors = [{ name = "AltCode Soluções Digitais LTDA" }]
 keywords = ["pdf", "leitor", "visualizador", "tkinter", "windows"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -36,14 +39,23 @@ dependencies = [
 dev = ["pyinstaller>=6.0"]
 
 [project.urls]
-Homepage = "[URL DO SITE]"
-Source = "[URL DO REPOSITÓRIO]"
+# O remoto publico do projeto. Antes eram placeholders ("[URL DO SITE]"), que
+# o setuptools recusava ("must be url") — e isso quebrava QUALQUER instalacao
+# por pip, antes mesmo de empacotar.
+Homepage = "https://github.com/higo-ricardo/EditePDF"
+Source = "https://github.com/higo-ricardo/EditePDF"
 
 [project.gui-scripts]
-editepdf = "editepdf.app:main"
+# O modulo real e editepdf/core/app.py. A entrada anterior ("editepdf.app")
+# apontava para um modulo inexistente e quebraria um `pip install`.
+editepdf = "editepdf.core.app:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+# Le __version__ direto de src/editepdf/__init__.py, sem importar o pacote.
+version = { attr = "editepdf.__version__" }

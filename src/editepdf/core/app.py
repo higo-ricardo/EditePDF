@@ -15,9 +15,9 @@ from . import config
 from ..ui import menus, dialogo, dica
 from ..ui.estilos import tema
 from ..pdf.busca import BarraBusca, MotorBusca
-from ..ui.dialogo import mostrar_lista, pedir_numero
+from ..ui.dialogo import mostrar_lista, pedir_giro, pedir_numero
 from ..ui.dica import Dica
-from ..pdf.documento import Documento
+from ..pdf.documento import Documento, ErroGravacao
 from ..pdf.visualizador import Visualizador
 from ..widgets import aplicar_estilos
 from ..ui.barra_ferramentas import BarraFerramentas
@@ -110,7 +110,8 @@ class Aplicativo:
         self.raiz.configure(bg=tema.tema_ativo.superficie)
         self.raiz.minsize(620, 460)
         self.raiz.columnconfigure(0, weight=1)
-        self.raiz.rowconfigure(2, weight=1)
+        # Linha 0 = faixa de menus (montada em _montar_menu); 1 = toolbar.
+        self.raiz.rowconfigure(3, weight=1)
 
         # O visualizador é criado antes da barra de ferramentas, porque os
         # botões chamam métodos dele.
@@ -121,7 +122,7 @@ class Aplicativo:
             ao_zoom=self._ao_mudar_zoom,
             ao_progresso=self._ao_progresso,
         )
-        self.visualizador.grid(row=2, column=0, sticky="nsew")
+        self.visualizador.grid(row=3, column=0, sticky="nsew")
 
         # Barra de ferramentas: componente desacoplado; expõe as StringVars e
         # botões que o app consulta. O app apenas os re-referencia.
@@ -137,18 +138,18 @@ class Aplicativo:
             ao_buscar=self.abrir_busca,
             ao_abrir_zoom=self.abrir_popover_zoom,
         )
-        self.barra_ferramentas.grid(row=0, column=0, sticky="ew")
+        self.barra_ferramentas.grid(row=1, column=0, sticky="ew")
         self.var_zoom = self.barra_ferramentas.var_zoom
         self.var_titulo = self.barra_ferramentas.var_titulo
         self.btn_anterior = self.barra_ferramentas.btn_anterior
         self.btn_proximo = self.barra_ferramentas.btn_proximo
 
-        # Estado vazio: mesma célula do visualizador (row 2), trazido à frente
+        # Estado vazio: mesma célula do visualizador (row 3), trazido à frente
         # quando não há documento. Evita o vão cinza sem explicação.
         self.estado_vazio = EstadoVazio(self.raiz, tema=self.tema,
                                         ao_abrir=self.escolher_arquivo,
                                         dicas=self._dicas)
-        self.estado_vazio.grid(row=2, column=0, sticky="nsew")
+        self.estado_vazio.grid(row=3, column=0, sticky="nsew")
 
         # Popover de zoom: presets e modos, ancorado ao rótulo de zoom.
         self.popover_zoom = PopoverZoom(
@@ -174,7 +175,7 @@ class Aplicativo:
             ao_ir_pagina=self._ir_para_pagina_digitada,
             ao_sincronizar=self._sincronizar_pagina,
         )
-        self.barra_status.grid(row=3, column=0, sticky="ew")
+        self.barra_status.grid(row=4, column=0, sticky="ew")
         self.var_pagina = self.barra_status.var_pagina
         self.var_total = self.barra_status.var_total
         self.var_mensagem = self.barra_status.var_mensagem
@@ -186,7 +187,7 @@ class Aplicativo:
         self._barra_progresso = tk.Canvas(self.raiz, height=3, bd=0,
                                           highlightthickness=0,
                                           bg=tema.tema_ativo.palco)
-        self._barra_progresso.grid(row=4, column=0, sticky="ew")
+        self._barra_progresso.grid(row=5, column=0, sticky="ew")
         self._progresso_fracao = 0.0
 
     # ------------------------------------------------------------------ #
@@ -239,6 +240,12 @@ class Aplicativo:
             "<Alt-Right>": self.visualizador.pagina_seguinte,
             "<Control-Prior>": self.visualizador.pagina_anterior,
             "<Control-Next>": self.visualizador.pagina_seguinte,
+            "<Alt-Shift-Left>": self.girar_esquerda,
+            "<Alt-Shift-Right>": self.girar_direita,
+            # Com Shift, o Tk casa o keysym em maiúscula: "Ctrl+Shift-s" nunca dispararia
+# (medido por event_generate), enquanto "Ctrl+Shift-S" dispara.
+"<Control-Shift-R>": self.girar_paginas,
+            "<Control-Shift-S>": self.salvar_como,
             "<Escape>": self._tecla_escape,
         }
         for sequencia, acao in atalhos.items():
@@ -475,7 +482,7 @@ class Aplicativo:
             return
         if not self.var_busca_visivel.get():
             self.var_busca_visivel.set(True)
-            self.barra_busca.grid(row=1, column=0, sticky="ew")
+            self.barra_busca.grid(row=2, column=0, sticky="ew")
         self.barra_busca.focar()
 
     def fechar_busca(self) -> None:
@@ -657,6 +664,99 @@ class Aplicativo:
         if numero:
             self.visualizador.ir_para_pagina(numero - 1)
 
+    # ------------------------------------------------------------------ #
+    # Rotação e gravação
+    # ------------------------------------------------------------------ #
+
+    def _exigir_documento(self) -> bool:
+        if self.documento is None:
+            self.aviso("Abra um documento primeiro.")
+            return False
+        return True
+
+    def girar_esquerda(self) -> None:
+        self._girar_rapido(-90)
+
+    def girar_direita(self) -> None:
+        self._girar_rapido(+90)
+
+    def _girar_rapido(self, delta: int) -> None:
+        """Giro relativo na página do topo — o que o botão de giro faz.
+
+        Relativo e não absoluto porque o usuário pode apertar cinco vezes:
+        somar é o que dá 450 em vez de 90 e matcher o que ele esperava.
+        """
+        if not self._exigir_documento():
+            return
+        pagina = self.visualizador.pagina_atual
+        angulo = self.visualizador.girar([pagina], delta, relativo=True)[0]
+        self.aviso(f"Página {pagina + 1} girada para {angulo}°.")
+
+    def girar_paginas(self) -> None:
+        """Giro em lote: ângulo absoluto e páginas escolhidas, num só diálogo."""
+        if not self._exigir_documento():
+            return
+
+        atual = self.visualizador.pagina_atual
+        resposta = pedir_giro(
+            self.raiz, self.documento.n_paginas, self.documento.rotacao(atual))
+        if resposta is None:
+            return
+
+        angulo, indices = resposta
+        self.visualizador.girar(indices, angulo)
+        alvo = "página" if len(indices) == 1 else "páginas"
+        self.aviso(f"{len(indices)} {alvo} na orientação {angulo}°.")
+
+    def salvar_como(self) -> None:
+        """Grava uma cópia do documento como ele está na tela.
+
+        A rotação é só visual: o disco só muda aqui, e só porque o usuário
+        pediu — é isso que mantém o giro instantâneo, reversível e sem risco.
+        Salvar reescreve o PDF inteiro, então assinatura digital e carimbo de
+        tempo não sobrevivem; a confirmação diz isso, porque o usuário não tem
+        como saber sozinho.
+        """
+        if not self._exigir_documento():
+            return
+
+        origem = Path(self.documento.caminho)
+        caminho = filedialog.asksaveasfilename(
+            title="Salvar cópia como",
+            initialdir=str(origem.parent),
+            initialfile=f"{origem.stem}-girado.pdf",
+            defaultextension=".pdf",
+            filetypes=FILTRO_ARQUIVOS,
+        )
+        if not caminho:
+            return
+
+        destino = Path(caminho)
+        avisos = []
+        if destino.exists():
+            # Caminho de Windows não distingue maiúsculas; sem o lower(), o
+            # arquivo que está aberto passa por outro e o aviso some.
+            mesmo = str(destino.resolve()).lower() == str(origem).lower()
+            extra = " É o arquivo que está aberto." if mesmo else ""
+            avisos.append(f"“{destino.name}” já existe e será substituído.{extra}")
+        avisos.append(
+            "Salvar reescreve o PDF inteiro: assinatura digital e carimbo de tempo "
+            "não sobrevivem. O texto, as imagens e a senha são mantidos.")
+
+        if not messagebox.askyesno(
+            "Salvar a cópia?",
+            "\n\n".join(avisos) + f"\n\nGravar em:\n{destino}",
+            parent=self.raiz,
+        ):
+            return
+
+        try:
+            self.documento.salvar(destino)
+        except ErroGravacao as erro:
+            messagebox.showerror("Não foi possível salvar", str(erro), parent=self.raiz)
+            return
+        self.aviso(f"Salvo em {destino.name}.")
+
     def aviso(self, mensagem: str) -> None:
         """Mostra uma mensagem temporária na barra de status."""
         self.var_mensagem.set(mensagem)
@@ -702,14 +802,60 @@ class Aplicativo:
     def mostrar_sobre(self) -> None:
         from .. import __version__
 
+        # O credito ao FreeType nao e cortesia: a Clasula 2 do FTL (em
+        # licenses/FreeType-FTL.txt) exige que a redistribuicao em binario
+        # declare, na documentacao, que o software se baseia em parte no
+        # trabalho do FreeType Team — e a secao "Introduction" pede o credito
+        # em "your documentation". Este dialogo e a documentacao visivel ao
+        # usuario final.
+        #
+        # O CNPJ abaixo e um PLACEHOLDER (padrao 12.345.678/0001-95, escolhido
+        # por ser obviamente ficticio). Deve ser trocado pelo CNPJ real da
+        # AltCode Solucoes Digitais LTDA antes de qualquer distribuicao.
         messagebox.showinfo(
             f"Sobre o {TITULO}",
             f"{TITULO} {__version__}\n\n"
             "Um leitor de PDF simples, escrito em Python com Tkinter.\n"
             "Navegue, amplie, busque e copie texto do documento.\n\n"
-            "Desenvolvido com pypdfium2.",
+            "Desenvolvido com pypdfium2 (PDFium).\n\n"
+            "© 2026 AltCode Soluções Digitais LTDA\n"
+            "CNPJ 12.345.678/0001-95\n\n"
+            "Este programa usa, em parte, o trabalho do FreeType Team.\n"
+            "Portions of this software are copyright\n"
+            "© The FreeType Project (https://freetype.org).\n"
+            "All rights reserved.",
             parent=self.raiz,
         )
+
+
+def autoteste(caminho: str) -> int:
+    """Verificação headless do motor congelado, sem criar janela.
+
+    Abre o PDF, extrai o texto e rasteriza a 1ª página. Existe porque, no
+    formato onefile, o ``pdfium.dll`` (ou ``libpdfium.so``) viaja *dentro* do
+    pacote e não aparece em ``build/`` — a única prova confiável de que o
+    empacotamento deu certo é rodar o próprio binário. Devolve 0 em sucesso;
+    o código de retorno vira o do processo (o ``.exe`` é ``console=False``,
+    então o CI não vê stdout, só o exit code).
+
+    Códigos: 0 ok · 1 não abriu · 2 sem páginas · 3 não rasterizou.
+    """
+    from ..pdf.documento import Documento
+
+    try:
+        documento = Documento(caminho)
+    except Exception:  # noqa: BLE001 - qualquer falha de abertura reprova
+        return 1
+    try:
+        if len(documento) < 1:
+            return 2
+        try:
+            documento.render(0, 1.0)
+        except Exception:  # noqa: BLE001 - falha de rasterização reprova
+            return 3
+    finally:
+        documento.fechar()
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -718,8 +864,16 @@ def main(argv: list[str] | None = None) -> int:
     Fica num laço para permitir a troca de tema: ``trocar_tema`` sinaliza
     reconstrução e sai do mainloop com ``quit()`` (sem destruir o interpretador),
     e aqui a janela é remontada na mesma raiz com o tema novo.
+
+    ``--autoteste ARQUIVO`` roda o teste headless acima e sai sem abrir a janela.
     """
     argumentos = list(sys.argv[1:] if argv is None else argv)
+
+    if argumentos and argumentos[0] == "--autoteste":
+        if len(argumentos) < 2:
+            return 2
+        return autoteste(argumentos[1])
+
     arquivo = argumentos[0] if argumentos else None
 
     raiz = tk.Tk()

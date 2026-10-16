@@ -59,6 +59,30 @@ class Tema:
     # Falha (ex. página que não renderiza)
     erro: str
 
+    # Botões v2 (ds.md §3): hierarquia por peso, espinha = ação de dado.
+    # Primária é preta, não azul — azul compete com realce/seleção.
+    botao_primario_fundo: str = field(default=T.NEUTRO[900])
+    botao_primario_texto: str = field(default=T.NEUTRO[0])
+    botao_primario_hover: str = field(default=T.ACAO["preto_hover"])
+    acao_exportar_fundo: str = field(default=T.ACAO["exportar_fundo"])
+    acao_exportar_texto: str = field(default=T.ACAO["exportar_texto"])
+    acao_importar_fundo: str = field(default=T.ACAO["importar_fundo"])
+    acao_importar_texto: str = field(default=T.ACAO["importar_texto"])
+    acao_novo_fundo: str = field(default=T.ACAO["novo_fundo"])
+    acao_novo_texto: str = field(default=T.ACAO["novo_texto"])
+    botao_desabilitado_fundo: str = field(default=T.ACAO["desabilitado_fundo"])
+    botao_desabilitado_texto: str = field(default=T.NEUTRO[400])
+
+    # Busca v2 sombria (ds.md §1/§3, APROVADA). A barra vive sobre estes
+    # papéis, nunca sobre hex — o teste AST trava os 5 pares.
+    busca_fundo: str = field(default=T.BUSCA["fundo"])
+    busca_barra: str = field(default=T.BUSCA["barra"])
+    busca_texto: str = field(default=T.BUSCA["texto"])
+    busca_acento: str = field(default=T.BUSCA["acento"])
+    busca_linha: str = field(default=T.BUSCA["linha"])
+    busca_secundario: str = field(default=T.BUSCA["secundario"])
+    busca_sobre_acento: str = field(default=T.BUSCA["fundo"])
+
     # Tipografia, glifos e métricas: independentes de tema (defaults de tokens).
     # "Segoe UI" não tem glifo de ícone; por isso fonte_icone usa Segoe UI
     # Symbol. Ver tokens.FAMILIA.
@@ -72,6 +96,12 @@ class Tema:
     # Rótulo clicável (ex. o zoom): bold + sublinhado sinaliza a ação.
     fonte_link: tuple = field(
         default=(T.FAMILIA["sans"], T.TAMANHO["base"], T.PESO["forte"], "underline"))
+    # Manchete editorial (Sitka) e instrumento condensado (Bahnschrift) —
+    # ds.md tipografia v2. Entrada editável segue fonte_numero (Consolas).
+    fonte_manchete: tuple = field(
+        default=(T.FAMILIA["serif"], T.TAMANHO["titulo"]))
+    fonte_instrumento: tuple = field(
+        default=(T.FAMILIA["instrumento"], T.TAMANHO["instrumento"]))
     familia_icone: str = field(default=T.FAMILIA["simbolo"])
 
     espaco_fundo: int = field(default=T.ESPACO[4])
@@ -113,28 +143,35 @@ TEMA_CLARO = Tema(
     dica_fundo=T.ESTADO["dica_fundo"],
     dica_texto=T.ESTADO["dica_texto"],
     erro=T.ESTADO["erro"],
+    # Busca no tema claro: campo branco afundado sobre cromo.
+    busca_fundo=T.NEUTRO[0],
+    busca_barra=T.NEUTRO[50],
+    busca_texto=T.NEUTRO[900],
+    busca_acento=T.TINTA[500],
+    busca_linha=T.NEUTRO[200],
+    busca_secundario=T.NEUTRO[600],
+    busca_sobre_acento=T.NEUTRO[0],
 )
 
 # ------------------------------------------------------------------ #
-# Tema escuro — contraste medido sobre #2b2b30:
-#   texto_primario  #f0efec  12,25:1 (AAA)
-#   texto_secundario #c2bfb7  7,67:1 (AAA)
-#   acento          #9cc4f0  7,76:1 (AAA)
-# texto_desabilitado fica abaixo de 4,5:1 de propósito: é isento na WCAG.
-# O papel continua branco (#1c1c1c sobre ele: 17:1).
+# Tema escuro — remapeado para a paleta sombria BUSCA (ds.md §2, APROVADA).
+# Contraste medido: texto/barra 12.40 · texto/fundo 14.83 ·
+# acento/barra 6.04 · acento/fundo 7.23 (todos >= AAA/foco).
+# Conteúdo sobre papel branco não muda (realce/seleção/aguardando claros
+# seguem legíveis); dica/erro/aguarde escuros seguem em tokens.ESCURO.
 # ------------------------------------------------------------------ #
 TEMA_ESCURO = Tema(
-    superficie="#2b2b30",
-    superficie_elevada="#34343a",
-    texto_primario="#f0efec",
-    texto_secundario="#c2bfb7",
-    texto_desabilitado="#6e6b64",
-    borda="#4a4a50",
-    acento="#9cc4f0",
-    acento_suave="#26364a",
-    palco="#1c1c1f",
+    superficie=T.BUSCA["barra"],
+    superficie_elevada=T.BUSCA["barra"],
+    texto_primario=T.BUSCA["texto"],
+    texto_secundario=T.BUSCA["secundario"],
+    texto_desabilitado=T.ESCURO["texto_desabilitado"],
+    borda=T.BUSCA["linha"],
+    acento=T.BUSCA["acento"],
+    acento_suave=T.BUSCA["linha"],
+    palco=T.BUSCA["fundo"],
     papel=T.NEUTRO[0],
-    sombra="#101013",
+    sombra=T.ESCURO["sombra"],
     realce=T.ESTADO["realce"],
     realce_borda=T.ESTADO["realce_borda"],
     realce_ativo=T.ESTADO["realce_ativo"],
@@ -143,10 +180,10 @@ TEMA_ESCURO = Tema(
     selecao=T.ESTADO["selecao"],
     selecao_borda=T.ESTADO["selecao_borda"],
     faixa=T.ESTADO["faixa"],
-    aguardando="#3a3a40",
-    dica_fundo="#3a3a30",
-    dica_texto="#f0efec",
-    erro="#e07070",
+    aguardando=T.ESCURO["aguardando"],
+    dica_fundo=T.ESCURO["dica_fundo"],
+    dica_texto=T.ESCURO["dica_texto"],
+    erro=T.ESCURO["erro"],
 )
 
 # Tema ativo. P2 expõe usar_tema() em Exibir → Tema.
@@ -164,5 +201,56 @@ _POR_NOME = {"claro": TEMA_CLARO, "escuro": TEMA_ESCURO}
 
 
 def usar_tema_por_nome(nome: str) -> None:
-    """Ativa um tema pelo nome de config ("claro"/"escuro"). Nome ruim = claro."""
-    usar_tema(_POR_NOME.get(nome, TEMA_CLARO))
+    """Ativa um tema pelo nome de config ("claro"/"escuro"). Nome ruim = escuro."""
+    usar_tema(_POR_NOME.get(nome, TEMA_ESCURO))
+
+
+def resolver_familias(disponiveis) -> dict[str, str]:
+    """Escolhe a família real para cada papel (função PURA, testável).
+
+    `disponiveis` é a saída de `tkinter.font.families()`. Sem versão pura,
+    o fallback (máquina sem Segoe UI Symbol) não teria teste sem
+    envenenar o processo. Ver ds.md §1 e design_system.md §1.3.
+    """
+    instaladas = set(disponiveis)
+    saida: dict[str, str] = {}
+    for papel, chave in (("sans", "sans"), ("serif", "serif"),
+                         ("mono", "mono"), ("simbolo", "simbolo"),
+                         ("instrumento", "instrumento"), ("numero", "numero")):
+        candidatas = T.CANDIDATAS.get(chave, ())
+        saida[papel] = next((c for c in candidatas if c in instaladas),
+                            T.FAMILIA["sans"])
+    return saida
+
+
+def construir_estilo(raiz, t: Tema | None = None):
+    """Monta o ttk.Style do tema (camada 2 — única com aparência).
+
+    Chamar ANTES de qualquer configure. Base via `configure()`
+    (`theme_create` ignora TLabel/TFrame/TButton em silêncio);
+    variantes seguem `<contexto>.<papel>.T<Widget>`.
+    """
+    from tkinter import ttk
+    import tkinter.font as tkfont
+
+    t = t if t is not None else tema_ativo
+    disponiveis = []
+    try:
+        disponiveis = list(tkfont.families(raiz))
+    except Exception:
+        disponiveis = []
+    if disponiveis:
+        resolvidas = resolver_familias(disponiveis)
+        fonte = (resolvidas["sans"], T.TAMANHO["base"])
+        fonte_icone = (resolvidas["simbolo"], T.TAMANHO["icone"])
+    else:
+        fonte, fonte_icone = t.fonte, t.fonte_icone
+    estilo = ttk.Style(raiz)
+    estilo.configure(".", background=t.superficie,
+                     foreground=t.texto_primario, font=fonte)
+    estilo.configure("TLabel", background=t.superficie,
+                     foreground=t.texto_primario)
+    estilo.configure("Cartao.TFrame", background=t.superficie_elevada)
+    estilo.configure("Cartao.Titulo.TLabel", background=t.superficie_elevada,
+                     foreground=t.texto_primario)
+    return estilo

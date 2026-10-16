@@ -8,11 +8,17 @@ escritos pelo próprio ``pdf_escrita``.
 """
 
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from editepdf.pdf.documento import Documento, ErroSenha, Rect  # noqa: E402
+from editepdf.pdf.documento import (  # noqa: E402
+    Documento,
+    ErroGravacao,
+    ErroSenha,
+    Rect,
+)
 
 FALHAS = []
 ZOOM = 2.0
@@ -139,6 +145,9 @@ def main() -> int:
 
     doc.fechar()
 
+    # --- rotação ------------------------------------------------------- #
+    testar_rotacao(pdf)
+
     # --- senha -------------------------------------------------------- #
     testar_senha()
 
@@ -150,6 +159,145 @@ def main() -> int:
         return 1
     print("Todos os testes passaram.")
     return 0
+
+
+def testar_rotacao(pdf: Path) -> None:
+    """Giro de páginas: ângulo, coerência de geometria e gravação.
+
+    O que vale aqui não é o ângulo — é a coerência. Girar sem invalidar a
+    medida da página não dá erro nem aviso: dá uma página amassada na tela, o
+    tipo de defeito que passa numa olhada rápida e só aparece quando alguém
+    compara a proporção com a original. Por isso o teste olha a medida, e não
+    só se o render levantou erro.
+    """
+    pasta = Path(tempfile.mkdtemp(prefix="editepdf-giro-"))
+    doc = Documento(pdf)
+
+    # --- ângulo ------------------------------------------------------- #
+    checar(doc.rotacao(0) == 0, "página começa em 0°", str(doc.rotacao(0)))
+    checar(doc.girar(0, 90, relativo=True) == 90, "giro relativo soma ao atual")
+    checar(doc.girar(0, 90, relativo=True) == 180,
+           "cinco botões dariam 450°, não 90°", str(doc.rotacao(0)))
+    checar(doc.girar(0, 90) == 90, "giro absoluto define a orientação final",
+           str(doc.rotacao(0)))
+    checar(doc.girar(0, -90, relativo=True) == 0, "giro relativo para trás",
+           str(doc.rotacao(0)))
+    checar(doc.girar(0, 100) == 90, "ângulo fora de esquadro arredonda",
+           str(doc.rotacao(0)))
+    checar(doc.girar(0, -90) == 270, "negativo vira o equivalente positivo",
+           str(doc.rotacao(0)))
+    doc.girar(0, 0)
+
+    # --- geometria coerente ------------------------------------------- #
+    retrato = doc.tamanho(0, 1.0)
+    doc.girar(0, 90, relativo=True)
+    paisagem = doc.tamanho(0, 1.0)
+    checar(paisagem == (retrato[1], retrato[0]),
+           "girar 90° troca largura por altura", f"{retrato} -> {paisagem}")
+
+    imagem = doc.render(0, 1.0)
+    checar(imagem.size == paisagem,
+           "render sai na proporção nova, sem esticar",
+           f"{imagem.size} vs {paisagem}")
+
+    # Conferir render() contra tamanho() não pega o defeito: os dois leem a
+    # mesma medida errada e concordam. Aqui a referência é o próprio PDFium,
+    # então o render é julgado por fora da nossa camada.
+    pdfium_diz = tuple(round(v) for v in doc._page(0).get_size())
+    checar(imagem.size == pdfium_diz,
+           "render concorda com o tamanho que o PDFium informa",
+           f"{imagem.size} vs {pdfium_diz}")
+
+    # O realce é a prova de que a matemática de coordenadas continua valendo
+    # para um ângulo que o usuário escolheu, e não só para o /Rotate que veio
+    # no arquivo.
+    palavras = doc.palavras(0)[:30]
+    com_tinta = sum(1 for p in palavras if testar_realce(doc, 0, p))
+    checar(com_tinta >= len(palavras) - 3,
+           "realce acerta o texto depois do giro do usuário",
+           f"{com_tinta}/{len(palavras)}")
+
+    # As páginas seguintes não podem se deslocar: só a girada muda de forma.
+    intacta = doc.tamanho(1, 1.0)
+    checar(intacta == retrato, "página vizinha continua igual", str(intacta))
+
+    doc.girar(0, 0)
+    checar(doc.tamanho(0, 1.0) == retrato, "voltar a 0° devolve a medida",
+           str(doc.tamanho(0, 1.0)))
+
+    # --- girar não perde texto ----------------------------------------- #
+    # O PDFium devolve o texto na ordem da página COMO EXIBIDA, então o /Rotate
+    # muda a ordem das linhas (defeito pré-existente, visível na página 13 do
+    # fixture, que já vem girada no arquivo). O conjunto de palavras não muda —
+    # é isso que está protegido aqui: girar nunca pode fazer o leitor perder
+    # texto, nem quebrar a busca.
+    antes_texto = Documento(pdf).texto_da_pagina(2)
+    doc.girar(1, 90, relativo=True)
+    doc.girar(2, 180, relativo=False)
+    depois_texto = doc.texto_da_pagina(2)
+    checar(sorted(antes_texto.split()) == sorted(depois_texto.split()),
+           "girar não perde nem troca nenhuma palavra",
+           f"{len(antes_texto)} vs {len(depois_texto)} chars")
+    achados = [o for o in doc.buscar("contratos") if o.pagina == 2]
+    checar(len(achados) > 0, "a busca continua achando na página girada",
+           str(len(achados)))
+    doc.girar(1, 0)
+    doc.girar(2, 0)
+
+    # --- o disco só muda com salvar ------------------------------------ #
+    original = pdf.read_bytes()
+    doc.girar(3, 90, relativo=True)
+    checar(pdf.read_bytes() == original,
+           "girar não toca o arquivo do usuário (só na memória)")
+
+    destino = pasta / "girado.pdf"
+    palavras_1 = len(doc.palavras(1))
+    doc.salvar(destino)
+    doc.fechar()
+
+    reaberto = Documento(destino)
+    checar(reaberto.rotacao(3) == 90, "o giro sobrevive à gravação",
+           str(reaberto.rotacao(3)))
+    checar(reaberto.n_paginas == 13, "a gravação preserva as páginas",
+           str(reaberto.n_paginas))
+    checar(reaberto.titulo == "Documento de exemplo", "preserva o título",
+           reaberto.titulo)
+    checar(len(reaberto.palavras(1)) == palavras_1,
+           "preserva o texto de ponta a ponta",
+           f"{len(reaberto.palavras(1))} vs {palavras_1}")
+    checar(reaberto.tamanho(3, 1.0) == (842, 595),
+           "a página gravada já abre no tamanho novo", str(reaberto.tamanho(3, 1.0)))
+    reaberto.fechar()
+
+    # --- destino impossível -------------------------------------------- #
+    doc = Documento(pdf)
+    try:
+        doc.salvar(pasta / "sem-pasta" / "x.pdf")
+        falhou = False
+    except ErroGravacao:
+        falhou = True
+    checar(falhou, "destino impossível vira ErroGravacao, não traceback")
+    doc.fechar()
+
+    # --- senha preservada ---------------------------------------------- #
+    protegido = Path(__file__).with_name("protegido.pdf")
+    if not protegido.exists():
+        print("[pula] protegido.pdf não encontrado: teste de senha na gravação pulado")
+        return
+
+    copia = pasta / "protegido-girado.pdf"
+    doc = Documento(protegido, senha="segredo")
+    doc.girar(0, 90, relativo=True)
+    doc.salvar(copia)
+    doc.fechar()
+    try:
+        Documento(copia).fechar()
+        preservou = False
+    except ErroSenha:
+        preservou = True
+    checar(preservou, "a gravação mantém a senha do documento")
+    checar(Documento(copia, senha="segredo").rotacao(0) == 90,
+           "o giro foi gravado no PDF protegido")
 
 
 def testar_senha() -> None:

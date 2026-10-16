@@ -1,9 +1,16 @@
-"""Menus do EditePDF: barra de menus, atalhos e arquivos recentes.
+"""Menus do EditePDF: faixa temática, suspensos e arquivos recentes.
 
 Isolados do aplicativo: as funções recebem o ``app`` (compositor) e leem apenas
 sua superfície pública — comandos, ``config`` e ``var_recentes``. Assim o menu é
 uma unidade coesa, testável com um app falso, e o ``app.py`` não precisa
 construir menus.
+
+Por que suspenso próprio em vez de ``tk.Menu``: nesta máquina as janelas de
+menu do Tk não mapeiam (``post()`` devolve ``mapped 0`` e ``tk_popup()``
+trava o processo — medido), e a menubar nativa o Windows desenha sempre
+clara. O suspenso é um ``Toplevel`` comum (mapeia) pintado com os papéis do
+tema. Troca documentada: sem Alt-letra e sem navegação por setas; todos os
+Ctrl+/F1/F11 continuam globais e o mouse abre tudo.
 """
 
 from __future__ import annotations
@@ -29,6 +36,10 @@ ATALHOS = [
     ("Ctrl + 0", "Ajustar à largura"),
     ("Ctrl + 1", "Ajustar à página inteira"),
     ("Ctrl + 2", "Mostrar todas as páginas"),
+    ("Rotação", ""),
+    ("Alt + Shift + ←  /  →", "Girar a página atual"),
+    ("Ctrl + Shift + R", "Girar páginas (ângulo e intervalo)"),
+    ("Ctrl + Shift + S", "Salvar a cópia como outro arquivo..."),
     ("Busca e texto", ""),
     ("Ctrl + F", "Buscar texto"),
     ("F3 / Shift + F3", "Próximo / resultado anterior"),
@@ -41,92 +52,261 @@ ATALHOS = [
     ("Janela", ""),
     ("F11", "Tela cheia"),
     ("F1", "Esta lista de atalhos"),
-    ("Esc", "Fechar a busca / limpar a seleção"),
+    ("Esc", "Fechar a busca / o menu / limpar a seleção"),
 ]
+
+# Largura mínima do suspenso, em pixels: cabe "Selecionar página inteira".
+_LARGURA_MINIMA = 270
+
+
+class _Suspenso(tk.Toplevel):
+    """Um popup de menu pintado com o tema.
+
+    Itens: ``("cmd", rotulo, atalho, funcao, habilitado)`` ou ``("sep",)``.
+    Fecha ao escolher, ao apertar Esc ou ao perder o foco.
+    """
+
+    def __init__(self, raiz, ancora, itens, t):
+        super().__init__(raiz)
+        self.withdraw()
+        self.overrideredirect(True)
+        self.transient(raiz)
+        self.configure(bg=t.borda)
+        self._fechado = False
+
+        moldura = tk.Frame(self, bg=t.superficie)
+        moldura.pack(padx=1, pady=1)
+
+        for item in itens:
+            if item[0] == "sep":
+                tk.Frame(moldura, bg=t.borda, height=1).pack(fill=tk.X, pady=4)
+                continue
+            _, rotulo, atalho, funcao, habilitado = item
+            linha = tk.Frame(moldura, bg=t.superficie)
+            linha.pack(fill=tk.X)
+            esq = tk.Label(linha, text=rotulo, bg=t.superficie,
+                           fg=t.texto_primario if habilitado else t.texto_secundario,
+                           font=t.fonte, anchor=tk.W)
+            esq.pack(side=tk.LEFT, padx=(14, 8), pady=5)
+            if atalho:
+                tk.Label(linha, text=atalho, bg=t.superficie,
+                         fg=t.texto_secundario, font=t.fonte,
+                         anchor=tk.E).pack(side=tk.RIGHT, padx=(8, 14))
+            if habilitado:
+                for widget in (linha, esq):
+                    widget.bind("<Enter>", lambda _e, l=linha: self._pintar(
+                        l, t.acento, t.busca_sobre_acento))
+                    widget.bind("<Leave>", lambda _e, l=linha: self._pintar(
+                        l, t.superficie, t.texto_primario))
+                    widget.bind("<Button-1>",
+                                lambda _e, f=funcao: self._escolher(f))
+
+        try:
+            x = ancora.winfo_rootx()
+            y = ancora.winfo_rooty() + ancora.winfo_height()
+            largura = max(_LARGURA_MINIMA, self.winfo_reqwidth())
+            x = min(x, ancora.winfo_screenwidth() - largura - 8)
+            self.geometry(f"+{max(0, x)}+{y}")
+        except tk.TclError:
+            return
+        self.deiconify()
+        self.lift()
+        try:
+            self.focus_set()
+        except tk.TclError:
+            pass
+        self.bind("<Escape>", lambda _e: self.fechar())
+        self.bind("<FocusOut>", lambda _e: self.fechar())
+
+    def _pintar(self, linha, fundo, frente) -> None:
+        for filho in (linha, *linha.winfo_children()):
+            try:
+                filho.configure(bg=fundo)
+                if filho.winfo_class() == "Label":
+                    filho.configure(fg=frente)
+            except tk.TclError:
+                pass
+
+    def _escolher(self, funcao) -> None:
+        self.fechar()
+        funcao()
+
+    def fechar(self) -> None:
+        if self._fechado:
+            return
+        self._fechado = True
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
 
 
 def montar_menu(raiz, app, tema=None) -> None:
-    """Constrói a barra de menus em ``raiz``, usando os comandos do ``app``.
+    """Constrói a faixa de menus em ``raiz`` (linha 0), com suspensos temáticos.
 
-    Anexa ao ``app`` o que outros módulos consultam: ``menu_recentes``,
-    ``_var_tema`` e ``_menu_tema``. O tema é controlado aqui, mas lido no
-    ``app.trocar_tema``.
+    Anexa ao ``app`` o que outros módulos consultam: ``_var_tema``. O tema é
+    controlado aqui, mas lido no ``app.trocar_tema``.
     """
+    t = tema if tema is not None else None
     vis = app.visualizador
-    barra = tk.Menu(raiz)
+    app._var_tema = tk.StringVar(value=app.config.get("tema", "escuro"))
 
-    arquivo = tk.Menu(barra, tearoff=0)
-    arquivo.add_command(label="Abrir...", accelerator="Ctrl+O", command=app.escolher_arquivo)
-    app.menu_recentes = tk.Menu(arquivo, tearoff=0)
-    arquivo.add_cascade(label="Arquivos recentes", menu=app.menu_recentes)
-    arquivo.add_separator()
-    arquivo.add_command(label="Fechar documento", accelerator="Ctrl+W",
-                        command=app.fechar_documento)
-    arquivo.add_separator()
-    arquivo.add_command(label="Sair", command=app.encerrar)
-    barra.add_cascade(label="Arquivo", menu=arquivo)
+    def _tema_esta(nome: str) -> bool:
+        return app._var_tema.get() == nome
 
-    ir = tk.Menu(barra, tearoff=0)
-    ir.add_command(label="Página anterior", accelerator="Alt+←",
-                   command=vis.pagina_anterior)
-    ir.add_command(label="Próxima página", accelerator="Alt+→",
-                   command=vis.pagina_seguinte)
-    ir.add_separator()
-    ir.add_command(label="Primeira página", accelerator="Home",
-                   command=vis.ir_para_primeiro)
-    ir.add_command(label="Última página", accelerator="End",
-                   command=vis.ir_para_ultimo)
-    ir.add_separator()
-    ir.add_command(label="Ir para a página...", accelerator="Ctrl+G", command=app._pedir_pagina)
-    barra.add_cascade(label="Ir para", menu=ir)
+    def _recentes() -> list[str]:
+        brutos = app.config.get("recentes", [])
+        if not isinstance(brutos, list):
+            return []
+        return [c for c in brutos if isinstance(c, str) and Path(c).exists()]
 
-    exibir = tk.Menu(barra, tearoff=0)
-    exibir.add_command(label="Aumentar zoom", accelerator="Ctrl++",
-                       command=vis.zoom_maior)
-    exibir.add_command(label="Reduzir zoom", accelerator="Ctrl+-",
-                       command=vis.zoom_menor)
-    exibir.add_separator()
-    exibir.add_command(label="Ajustar à largura", accelerator="Ctrl+0",
-                       command=vis.ajustar_a_largura)
-    exibir.add_command(label="Ajustar à página", accelerator="Ctrl+1",
-                       command=vis.ajustar_a_pagina)
-    exibir.add_command(label="Mostrar todas as páginas", accelerator="Ctrl+2",
-                       command=vis.mostrar_tudo)
-    exibir.add_separator()
-    exibir.add_command(label="Tela cheia", accelerator="F11", command=app.alternar_tela_cheia)
-    exibir.add_separator()
+    def _itens_arquivo():
+        itens = [("cmd", "Abrir...", "Ctrl+O", app.escolher_arquivo, True),
+                 ("sep",)]
+        recentes = _recentes()
+        if recentes:
+            for caminho in recentes:
+                itens.append(("cmd", Path(caminho).name, "",
+                              lambda c=caminho: app.abrir(c), True))
+            itens.append(("cmd", "Limpar lista", "",
+                          lambda: limpar_recentes(app), True))
+            itens.append(("sep",))
+        else:
+            itens.append(("cmd", "(nenhum)", "", lambda: None, False))
+            itens.append(("sep",))
+        itens += [("cmd", "Fechar documento", "Ctrl+W",
+                   app.fechar_documento, True),
+                  ("sep",),
+                  ("cmd", "Salvar como...", "Ctrl+Shift+S",
+                   app.salvar_como, True),
+                  ("sep",),
+                  ("cmd", "Sair", "", app.encerrar, True)]
+        return itens
 
-    app._var_tema = tk.StringVar(value=app.config.get("tema", "claro"))
-    app._menu_tema = tk.Menu(exibir, tearoff=0)
-    app._menu_tema.add_radiobutton(label="Claro", variable=app._var_tema,
-                                   value="claro", command=lambda: app.trocar_tema("claro"))
-    app._menu_tema.add_radiobutton(label="Escuro", variable=app._var_tema,
-                                   value="escuro", command=lambda: app.trocar_tema("escuro"))
-    exibir.add_cascade(label="Tema", menu=app._menu_tema)
-    barra.add_cascade(label="Exibir", menu=exibir)
+    def _itens_ir():
+        return [("cmd", "Página anterior", "Alt+←", vis.pagina_anterior, True),
+                ("cmd", "Próxima página", "Alt+→", vis.pagina_seguinte, True),
+                ("sep",),
+                ("cmd", "Primeira página", "Home", vis.ir_para_primeiro, True),
+                ("cmd", "Última página", "End", vis.ir_para_ultimo, True),
+                ("sep",),
+                ("cmd", "Ir para a página...", "Ctrl+G", app._pedir_pagina, True)]
 
-    texto = tk.Menu(barra, tearoff=0)
-    texto.add_command(label="Buscar...", accelerator="Ctrl+F", command=app.abrir_busca)
-    texto.add_separator()
-    texto.add_command(label="Copiar seleção", accelerator="Ctrl+C",
-                      command=vis.copiar)
-    texto.add_command(label="Selecionar página inteira", accelerator="Ctrl+A",
-                      command=vis.selecionar_pagina_inteira)
-    texto.add_command(label="Mostrar texto copiado", accelerator="Ctrl+V",
-                      command=vis.colar)
-    barra.add_cascade(label="Texto", menu=texto)
+    def _itens_exibir():
+        marca = lambda nome: ("● " if _tema_esta(nome) else "○ ")  # noqa: E731
+        return [("cmd", "Aumentar zoom", "Ctrl++", vis.zoom_maior, True),
+                ("cmd", "Reduzir zoom", "Ctrl+-", vis.zoom_menor, True),
+                ("sep",),
+                ("cmd", "Ajustar à largura", "Ctrl+0",
+                 vis.ajustar_a_largura, True),
+                ("cmd", "Ajustar à página", "Ctrl+1",
+                 vis.ajustar_a_pagina, True),
+                ("cmd", "Mostrar todas as páginas", "Ctrl+2",
+                 vis.mostrar_tudo, True),
+                ("sep",),
+                # Relativo nos botões: girar cinco vezes seguidas tem de dar
+                # 450 graus, como em qualquer leitor. O ângulo absoluto fica no
+                # diálogo em lote.
+                ("cmd", "Girar à esquerda", "Alt+Shift+←",
+                 app.girar_esquerda, True),
+                ("cmd", "Girar à direita", "Alt+Shift+→",
+                 app.girar_direita, True),
+                ("cmd", "Girar páginas...", "Ctrl+Shift+R",
+                 app.girar_paginas, True),
+                ("sep",),
+                ("cmd", "Tela cheia", "F11", app.alternar_tela_cheia, True),
+                ("sep",),
+                ("cmd", marca("claro") + "Tema claro", "",
+                 lambda: app.trocar_tema("claro"), True),
+                ("cmd", marca("escuro") + "Tema escuro", "",
+                 lambda: app.trocar_tema("escuro"), True)]
 
-    ajuda = tk.Menu(barra, tearoff=0)
-    ajuda.add_command(label="Atalhos de teclado", accelerator="F1", command=app.mostrar_atalhos)
-    ajuda.add_command(label="Sobre o EditePDF", command=app.mostrar_sobre)
-    barra.add_cascade(label="Ajuda", menu=ajuda)
+    def _itens_texto():
+        return [("cmd", "Buscar...", "Ctrl+F", app.abrir_busca, True),
+                ("sep",),
+                ("cmd", "Copiar seleção", "Ctrl+C", vis.copiar, True),
+                ("cmd", "Selecionar página inteira", "Ctrl+A",
+                 vis.selecionar_pagina_inteira, True),
+                ("cmd", "Mostrar texto copiado", "Ctrl+V", vis.colar, True)]
 
-    raiz.config(menu=barra)
+    def _itens_ajuda():
+        return [("cmd", "Atalhos de teclado", "F1", app.mostrar_atalhos, True),
+                ("cmd", "Sobre o EditePDF", "", app.mostrar_sobre, True)]
+
+    faixa = tk.Frame(raiz, bg=t.superficie if t is not None else None)
+    estado = {"aberto": None, "botao": None}
+
+    def fechar() -> None:
+        suspenso = estado["aberto"]
+        estado["aberto"] = None
+        estado["botao"] = None
+        if suspenso is not None:
+            suspenso.fechar()
+
+    # Cliques na janela principal derrubam o suspenso (o FocusOut cobre a
+    # maioria, mas botão com takefocus=0 não move o foco). Só vale com algo
+    # aberto; cliques dentro da faixa o alternar() resolve (toggle).
+    # A raiz sobrevive à reconstrução por troca de tema: desliga o anterior.
+    anterior = getattr(app, "_menu_fora_id", None)
+    if anterior is not None:
+        try:
+            raiz.unbind("<ButtonPress>", anterior)
+        except tk.TclError:
+            pass
+
+    def _fora(evento=None) -> None:
+        if estado["aberto"] is None:
+            return
+        try:
+            widget = evento.widget if evento is not None else None
+            if widget is not None and str(widget).startswith(str(faixa)):
+                return
+        except tk.TclError:
+            pass
+        fechar()
+
+    app._menu_fora_id = raiz.bind("<ButtonPress>", _fora, add="+")
+
+    def alternar(botao, fabrica) -> None:
+        if estado["aberto"] is not None:
+            mesmo = estado["botao"] is botao
+            fechar()
+            if mesmo:
+                return
+        try:
+            estado["aberto"] = _Suspenso(raiz, botao, fabrica(), t)
+            estado["botao"] = botao
+        except tk.TclError:
+            estado["aberto"] = None
+            estado["botao"] = None
+
+    app._fechar_menu = fechar
+
+    def _botao_faixa(rotulo, fabrica) -> tk.Button:
+        botao_menu = tk.Button(faixa, text=rotulo,
+                               bg=t.superficie if t is not None else None,
+                               fg=t.texto_primario if t is not None else None,
+                               activebackground=t.borda if t is not None else None,
+                               activeforeground=(t.texto_primario
+                                                 if t is not None else None),
+                               disabledforeground=(t.texto_secundario
+                                                   if t is not None else None),
+                               relief=tk.FLAT, bd=0, padx=10, pady=4,
+                               font=t.fonte if t is not None else None,
+                               highlightthickness=0, takefocus=0)
+        botao_menu.configure(command=lambda: alternar(botao_menu, fabrica))
+        botao_menu.pack(side=tk.LEFT)
+        return botao_menu
+
+    for rotulo, fabrica in (("Arquivo", _itens_arquivo), ("Ir para", _itens_ir),
+                            ("Exibir", _itens_exibir), ("Texto", _itens_texto),
+                            ("Ajuda", _itens_ajuda)):
+        _botao_faixa(rotulo, fabrica)
+    faixa.grid(row=0, column=0, sticky="ew")
 
 
 def montar_recentes(app) -> None:
-    """Repreenche o submenu Arquivos recentes, descartando os que sumiram do disco."""
-    app.menu_recentes.delete(0, tk.END)
+    """Atualiza a lista de recentes na config e o contador da barra de status."""
     brutos = app.config.get("recentes", [])
     if not isinstance(brutos, list):
         brutos = []
@@ -134,21 +314,13 @@ def montar_recentes(app) -> None:
     app.config["recentes"] = existentes
 
     if not existentes:
-        app.menu_recentes.add_command(label="(nenhum)", state=tk.DISABLED)
         app.var_recentes.set("")
         return
-
-    for caminho in existentes:
-        app.menu_recentes.add_command(
-            label=Path(caminho).name, command=lambda c=caminho: app.abrir(c))
-    app.menu_recentes.add_separator()
-    app.menu_recentes.add_command(label="Limpar lista",
-                                  command=lambda: limpar_recentes(app))
     app.var_recentes.set(f"{len(existentes)} recente(s)")
 
 
 def limpar_recentes(app) -> None:
-    """Esvazia a lista de recentes, grava as preferências e repreenche o menu."""
+    """Esvazia a lista de recentes e grava as preferências."""
     app.config["recentes"] = []
     config.salvar(app.config)
     montar_recentes(app)

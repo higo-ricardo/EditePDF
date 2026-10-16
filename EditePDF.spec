@@ -8,6 +8,7 @@
 #
 # A saída vai para dist/EditePDF.exe.
 
+import re
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
@@ -39,6 +40,54 @@ excluidos = [
     "numpy", "pytest", "setuptools_scm",
 ]
 
+# --------------------------------------------------------------------------- #
+# Recurso de versao do Windows (.exe -> Propriedades -> Detalhes)
+# --------------------------------------------------------------------------- #
+# A versao tem UMA fonte: src/editepdf/__init__.py. O recurso e gerado aqui a
+# partir dela e gravado em build/ (artefato, ignorado pelo git). O PyInstaller
+# consome o arquivo via ``version=``. Sem isso o .exe nao tem fabricante, versao
+# nem descricao — e o SmartScreen mostra um arquivo "sem editor".
+
+
+def _versao_do_pacote() -> str:
+    texto = (Path(SPECPATH) / "src" / "editepdf" / "__init__.py").read_text(
+        encoding="utf-8")
+    achado = re.search(r'^__version__\s*=\s*"([^"]+)"', texto, re.MULTILINE)
+    if not achado:
+        raise SystemExit("EditePDF.spec: __version__ nao encontrado no pacote")
+    return achado.group(1)
+
+
+VERSAO = _versao_do_pacote()
+_QUAD = [int(n) for n in re.findall(r"\d+", VERSAO)][:4]
+while len(_QUAD) < 4:
+    _QUAD.append(0)
+_QUAD = tuple(_QUAD)
+
+_ARQUIVO_VERSAO = Path(SPECPATH) / "build" / "version_info.txt"
+_ARQUIVO_VERSAO.parent.mkdir(parents=True, exist_ok=True)
+_ARQUIVO_VERSAO.write_text(
+    "VSVersionInfo(\n"
+    f"  ffi=FixedFileInfo(filevers={_QUAD}, prodvers={_QUAD},\n"
+    "    mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),\n"
+    "  kids=[\n"
+    "    StringFileInfo([StringTable('040904B0', [\n"
+    "      StringStruct('CompanyName', 'AltCode Soluções Digitais LTDA'),\n"
+    "      StringStruct('FileDescription', 'EditePDF - leitor e editor de PDF'),\n"
+    f"      StringStruct('FileVersion', '{VERSAO}'),\n"
+    "      StringStruct('InternalName', 'EditePDF'),\n"
+    "      StringStruct('LegalCopyright', "
+    "'Copyright (C) 2026 AltCode Soluções Digitais LTDA'),\n"
+    "      StringStruct('OriginalFilename', 'EditePDF.exe'),\n"
+    "      StringStruct('ProductName', 'EditePDF'),\n"
+    f"      StringStruct('ProductVersion', '{VERSAO}')\n"
+    "    ])]),\n"
+    "    VarFileInfo([VarStruct('Translation', [1033, 1200])])\n"
+    "  ]\n"
+    ")\n",
+    encoding="utf-8",
+)
+
 aanalysis = Analysis(
     ["main.py"],
     pathex=[str(Path(SPECPATH) / "src")],
@@ -67,6 +116,11 @@ exe = EXE(
     aanalysis.datas,
     [],
     name="EditePDF",
+    # Icone do .exe (barra de tarefas, Explorador, atalho). Multirresolucao
+    # 16..256, gerado por assets/gerar_icones.py a partir da arte-mestre.
+    icon=str(Path(SPECPATH) / "assets" / "editepdf.ico"),
+    # Recurso de versao/fabricante (Propriedades -> Detalhes), gerado acima.
+    version=str(_ARQUIVO_VERSAO),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

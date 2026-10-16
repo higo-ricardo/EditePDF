@@ -1,6 +1,6 @@
 """Estado vazio: a cartela de boas-vindas quando não há documento aberto.
 
-Ocupa a mesma célula do visualizador (row 2) e é trazida à frente com ``mostrar()``
+Ocupa a mesma célula do visualizador (row 3) e é trazida à frente com ``mostrar()``
 quando ``documento is None``; ``esconder()`` devolve o visualizador ao topo.
 Assim a janela nunca fica um vão cinza sem explicação no primeiro uso.
 """
@@ -32,7 +32,8 @@ class EstadoVazio(Base, tk.Frame):
         icone(cartao, t.icone_pasta, cor=t.acento, tamanho=40).pack()
         tk.Label(cartao, text="Abra um PDF para começar",
                  bg=t.superficie_elevada, fg=t.texto_primario,
-                 font=(t.fonte[0], t.fonte[1], "bold")).pack(pady=(12, 4))
+                 font=(t.fonte_manchete[0], t.fonte_manchete[1],
+                       "bold")).pack(pady=(12, 4))
         tk.Label(cartao, text="Navegue, busque e copie o texto do documento.",
                  bg=t.superficie_elevada, fg=t.texto_secundario,
                  font=t.fonte).pack()

@@ -5,9 +5,14 @@
 #
 # Uso:
 #     python -m PyInstaller EditePDF.spec --noconfirm
+#         -> dist/EditePDF.exe            (portatil: 1 arquivo, vai no zip)
 #
-# A saída vai para dist/EditePDF.exe.
+#     $env:EDITEPDF_MODO="onedir"; python -m PyInstaller EditePDF.spec --noconfirm
+#         -> dist/EditePDF/EditePDF.exe   (pasta; base do instalador Inno)
+#
+# O Analysis e identico nos dois modos; muda so como a saida e disposta.
 
+import os
 import re
 from pathlib import Path
 
@@ -109,12 +114,10 @@ aanalysis = Analysis(
 
 pyz = PYZ(aanalysis.pure)
 
-exe = EXE(
-    pyz,
-    aanalysis.scripts,
-    aanalysis.binaries,
-    aanalysis.datas,
-    [],
+# Parametros comuns aos dois modos. O que muda entre onefile e onedir e apenas
+# ONDE os binarios e dados entram: no proprio .exe (onefile) ou numa pasta ao
+# lado dele (onedir), via COLLECT.
+_parametros_comuns = dict(
     name="EditePDF",
     # Icone do .exe (barra de tarefas, Explorador, atalho). Multirresolucao
     # 16..256, gerado por assets/gerar_icones.py a partir da arte-mestre.
@@ -126,7 +129,6 @@ exe = EXE(
     strip=False,
     upx=False,
     upx_exclude=[],
-    runtime_tmpdir=None,
     # Aplicativo grafico: sem janela de console. Um .exe que abre um terminal
     # preto atras da janela e o erro de Reports mais comum neste formato.
     console=False,
@@ -136,3 +138,14 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
 )
+
+if os.environ.get("EDITEPDF_MODO", "onefile").lower() == "onedir":
+    # Pasta: abre mais rapido (nao extrai para %TEMP% a cada uso) e deixa
+    # licenses/ visivel ao lado do executavel — exigencia da Clausula 8.2.
+    exe = EXE(pyz, aanalysis.scripts, [], exclude_binaries=True,
+              runtime_tmpdir=None, **_parametros_comuns)
+    coll = COLLECT(exe, aanalysis.binaries, aanalysis.datas,
+                   strip=False, upx=False, name="EditePDF")
+else:
+    exe = EXE(pyz, aanalysis.scripts, aanalysis.binaries, aanalysis.datas, [],
+              runtime_tmpdir=None, **_parametros_comuns)

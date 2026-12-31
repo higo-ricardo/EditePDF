@@ -39,9 +39,21 @@ Tudo isso **reusa** o `EditePDF.spec`, a suíte de testes e o CI existentes;
   (16–256) e `editepdf.png`, gerados por `assets/gerar_icones.py`; ícone e
   recurso de versão embutidos no `.exe`; modo headless `--autoteste`; o CI deixou
   de procurar `pdfium.dll` em `build/` e passou a rodar o próprio binário.
-- 🟡 **Fase 2 — instalador Windows** (a seguir): variante **onedir** + **Inno
-  Setup**.
-- ⬜ **Fase 3** (assinatura/release) · **Fase 4** (Linux).
+- ✅ **Fase 2 — instalador Windows**: variante **onedir** (modo `EDITEPDF_MODO`
+  no `EditePDF.spec`), instalador **Inno Setup** em `instalador/EditePDF.iss`
+  (per-user/per-machine, atalho, associação `.pdf` opcional, `LicenseFile`,
+  `licenses/` visível), zip portátil e job `pacote` que compila o instalador.
+  Validado localmente com Inno Setup 6.7.3: `EditePDF-Setup-1.0.0.exe` (17,25 MB)
+  gerado com versão e fabricante corretos. O CI exercerá o pipeline completo
+  (Chocolatey + `ISCC`) na próxima execução.
+- 🟡 **Fase 3 — assinatura e release**: workflow reutilizável
+  `.github/workflows/empacotar.yml` (build + **assinatura opcional** + checksums
+  SHA-256 + inventário de dependências) compartilhado por `testes.yml` e
+  `release.yml`; o `release.yml` publica um Release em tag `v*` e confere se a
+  tag bate com `__version__`. A assinatura fica **pronta mas inerte** até
+  existirem os secrets do certificado: sem eles, o release sai sem assinatura e
+  o log avisa. Falta só comprar o certificado e criar os dois secrets.
+- ⬜ **Fase 4** (Linux).
 
 ---
 
@@ -132,16 +144,25 @@ que abra um PDF com o binário gerado (vale para `pdfium.dll` e `libpdfium.so`).
 | Instalador | menos ideal | ideal |
 
 **Recomendação:** manter o **onefile** como artefato portátil (zip) e adicionar
-uma variante **onedir** para o instalador. Não reescrever a lógica: reusar o
-`Analysis` do `.spec` e só trocar o `EXE`/adicionar `COLLECT`:
+uma variante **onedir** para o instalador. Não reescrever a lógica: o mesmo
+`Analysis` alimenta os dois modos; muda só **onde** binários e dados entram (no
+próprio `.exe`, ou numa pasta ao lado, via `COLLECT`). O modo é escolhido por
+variável de ambiente, para o `.spec` continuar sendo a fonte única:
 
-```python
-exe = EXE(pyz, aanalysis.scripts, [], exclude_binaries=True,
-          name="EditePDF", console=False, icon="assets/editepdf.ico",
-          version="build/version_info.txt", upx=False)
-coll = COLLECT(exe, aanalysis.binaries, aanalysis.datas,
-               strip=False, upx=False, name="EditePDF")
+```powershell
+# portátil (padrão)
+python -m PyInstaller EditePDF.spec --noconfirm
+#                                                       -> dist\EditePDF.exe
+
+# onedir, base do instalador
+$env:EDITEPDF_MODO = "onedir"
+python -m PyInstaller EditePDF.spec --noconfirm
+#                                              -> dist\EditePDF\EditePDF.exe
 ```
+
+> No onedir do PyInstaller 6, tudo (inclusive `licenses/`) cai em `_internal\`.
+> Por isso o instalador copia `licenses/` para `{app}\licenses`, visível ao lado
+> do `.exe` (Cláusula 8.2) — veja a seção 2.2.
 
 ### 2.2 Instalador
 
@@ -169,32 +190,28 @@ coll = COLLECT(exe, aanalysis.binaries, aanalysis.datas,
 - **Tcl/Tk:** não precisa do sistema — o PyInstaller embute `tcl86t.dll`,
   `tk86t.dll` e os scripts.
 
-Esqueleto Inno:
+Implementado em `instalador/EditePDF.iss` (a receita é versionada; a saída, não).
+Destaques do que foi escrito:
 
-```ini
-[Setup]
-AppName=EditePDF
-AppVersion=1.0.0
-DefaultDirName={autopf}\EditePDF
-PrivilegesRequired=admin
-PrivilegesRequiredOverridesAllowed=dialog
-LicenseFile=LICENSE
-SetupIconFile=assets\editepdf.ico
-UninstallDisplayIcon={app}\EditePDF.exe
+- **Versão com fonte única:** `#define VERSAO GetFileVersion(...)` lê o recurso
+  de versão do próprio `dist\EditePDF\EditePDF.exe` (gravado pelo `.spec` a
+  partir de `__init__.py`); o CI também passa `/DVERSAO`.
+- **`licenses/` visível:** o Inno copia `licenses\*` para `{app}\licenses`, além
+  do que já vem no `_internal\` do onedir.
+- **Associação `.pdf` opcional** (Task `associar`), por `OpenWithProgids` +
+  `Applications\EditePDF.exe`; `ChangesAssociations=yes` dispara a notificação.
+- **64 bits:** `ArchitecturesInstallIn64BitMode=x64compatible` para o `{autopf}`
+  não cair em `Program Files (x86)`.
 
-[Files]
-Source: "dist\EditePDF\*"; DestDir: "{app}"; Flags: recursesubdirs
+Compilar (precisa do build onedir pronto e do Inno 6.3+):
 
-[Icons]
-Name: "{autoprograms}\EditePDF"; Filename: "{app}\EditePDF.exe"
-Name: "{autodesktop}\EditePDF"; Filename: "{app}\EditePDF.exe"; Tasks: desktopicon
-
-[Registry]
-Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "EditePDF.Document"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\EditePDF.Document\shell\open\command"; ValueType: string; ValueData: """{app}\EditePDF.exe"" ""%1"""
+```powershell
+iscc /DVERSAO=1.0.0 instalador\EditePDF.iss
+#                       -> instalador\Output\EditePDF-Setup-1.0.0.exe
 ```
 
-> `.gitignore`: adicionar a saída do Inno (`Output/`) e artefatos Linux.
+> `.gitignore` já cobre a saída do Inno (`instalador/Output/`) e os artefatos
+> Linux (`*.AppImage`, `*.deb`, `*.rpm`).
 
 ---
 
@@ -268,6 +285,22 @@ MimeType=application/pdf;
   protegeu o computador". **Inviável para venda comercial.** Alternativas:
   Microsoft Store, ou aceitar o aviso e instruir com checksums.
 
+**Como a assinatura já está ligada (implementado).** O `empacotar.yml` assina os
+três binários — o portátil, o `EditePDF.exe` de dentro do onedir (antes de virar
+instalador) e o próprio instalador — na ordem certa, para o checksum refletir o
+arquivo final. Basta criar dois secrets no repositório:
+
+| Secret | Conteúdo |
+|---|---|
+| `WINDOWS_CERT_PFX_BASE64` | o `.pfx`, em base64: `[Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx'))` |
+| `WINDOWS_CERT_PASSWORD` | a senha do `.pfx` |
+
+Enquanto eles não existirem, o `release.yml` (que chama com `assinar: true`)
+apenas registra um aviso e publica **sem assinatura** — decidir assinar vira só
+"criar os secrets". Se o certificado vier por nuvem (Azure Trusted Signing,
+DigiCert KeyLocker), troque os passos de `signtool` pela action OIDC
+correspondente; o resto do pipeline não muda.
+
 ### 4.2 Linux
 
 - **GPG:** assinar AppImage (assinatura embutida ou `.asc`), metadados de Flatpak
@@ -286,21 +319,42 @@ MimeType=application/pdf;
    "editepdf.__version__"}`. Corrige `0.1.0` vs `1.0.0` sem dependência nova.
 2. **Corrigir o entry point** para `editepdf = "editepdf.core.app:main"` (ou
    remover, já que o `.exe` usa `main.py`).
-3. **Tags semânticas:** `git tag -a v1.0.0 -m "EditePDF 1.0.0"`.
-4. **Changelog:** criar `CHANGELOG.md`.
-5. **Artefatos por release:** `EditePDF-1.0.0-win64-portable.zip`,
-   `EditePDF-Setup-1.0.0.exe`, `EditePDF-1.0.0-linux-x86_64.tar.gz`,
-   `EditePDF-1.0.0-x86_64.AppImage`, `SHA256SUMS.txt`, `LICENSE`, `licenses/`.
-6. **SBOM:** `pip-licenses` (texto) ou `cyclonedx-py` (CycloneDX) — dependências
-   **de desenvolvimento**, não entram no runtime.
-7. **Checksums:** `Get-FileHash -Algorithm SHA256` (Windows) / `sha256sum`
-   (Linux), publicados no Release.
+3. **Tags semânticas:** `git tag -a v1.0.0 -m "EditePDF 1.0.0"` e
+   `git push origin v1.0.0`. A tag **dispara** o `release.yml`.
+4. **Changelog:** `CHANGELOG.md` (feito).
+5. **Artefatos por release (Windows):** `EditePDF-<v>-win64-portatil.zip`,
+   `EditePDF-Setup-<v>.exe`, `EditePDF.exe`, `SHA256SUMS.txt`,
+   `SBOM-dependencias.txt` e `LICENSE`. Linux entra na Fase 4.
+6. **SBOM:** inventário leve feito com a biblioteca padrão do Python
+   (`importlib.metadata`), sem ferramenta extra: nome, versão e licença declarada
+   das dependências de runtime. Os textos completos das licenças vão em
+   `licenses/`, dentro do zip. Um SBOM CycloneDX (`cyclonedx-py`) pode
+   substituí-lo depois, se algum cliente pedir.
+7. **Checksums:** `SHA256SUMS.txt` no formato do `sha256sum` (minúsculo, dois
+   espaços), gerado com `Get-FileHash -Algorithm SHA256` e anexado ao Release.
+
+**Como publicar (implementado).**
+
+```bash
+# 1. versão (fonte única) e changelog
+#    edite src/editepdf/__init__.py e CHANGELOG.md
+# 2. tag anotada -> dispara o release.yml
+git tag -a v1.0.0 -m "EditePDF 1.0.0"
+git push origin v1.0.0
+```
+
+O `release.yml` empacota (via `empacotar.yml`), assina se houver certificado, gera
+os checksums e o SBOM, confere que a **tag bate com `__version__`** (falha se não
+bater) e chama `gh release create` com notas automáticas. Para reprocessar uma
+tag, apague-a e empurre de novo.
 
 ---
 
 ## 6. CI/CD
 
-Estado: Windows-only, três jobs, sem assinatura/release/matriz.
+Estado: Windows-only. `testes.yml` (jobs `pdf`, `interface`, `pacote`) valida cada
+push; `pacote` e o `release.yml` compartilham o empacotamento, que mora em
+`empacotar.yml`. Falta a matriz Linux (Fase 4).
 
 1. **Matriz Windows + Linux:**
 
@@ -319,12 +373,13 @@ Estado: Windows-only, três jobs, sem assinatura/release/matriz.
    `build/`.
 3. **Build reprodutível:** gerar `requirements-lock.txt` (`pip freeze`) e usar no
    CI; buildar a partir da tag.
-4. **Assinatura no CI:** OV via PFX em base64 nos secrets + `signtool`; Azure via
-   OIDC (`id-token: write`); Linux via chave GPG em secret para assinar
-   `SHA256SUMS`.
-5. **Release automática em tag:** job com `permissions: contents: write`
-   (`gh release create` / `softprops/action-gh-release`) subindo artefatos +
-   checksums. **Não existe hoje.**
+4. **Assinatura no CI:** ✅ OV via PFX em base64 nos secrets + `signtool`, já
+   ligada em `empacotar.yml`. Azure via OIDC (`id-token: write`) e Linux via GPG
+   ficam para quando houver certificado/chave.
+5. **Release automática em tag:** ✅ `release.yml` com
+   `permissions: contents: write`, usando `gh release create` (a CLI que já vem
+   no runner, sem action de terceiros), subindo artefatos + `SHA256SUMS.txt` +
+   SBOM e conferindo tag × versão.
 
 > O "bloqueio de remoto" **não procede**: `origin` existe e `main` está em
 > sincronia. O que falta é **tag + release + assinatura**.
@@ -343,7 +398,7 @@ Estado: Windows-only, três jobs, sem assinatura/release/matriz.
 | **Tamanho** | ~21 MB | mantém; UPX desligado (correto — UPX agrava antivírus) |
 | **Tempo de abertura** | README cita ~0,25 s | confirmar em VM limpa; onefile extrai no 1º run |
 | **Teste em VM limpa** | pendente | Windows 10/11 sem Python e Ubuntu LTS limpo |
-| **Vazamento de build** | `build/`/`dist/` ignorados | adicionar `Output/`, `*.AppImage`, `*.deb`, `*.tar.gz` |
+| **Vazamento de build** | `build/`/`dist/` ignorados | feito: `instalador/Output/`, `*.AppImage`, `*.deb`, `*.rpm` (tarball cai em `dist/`, já ignorado) |
 
 ---
 
@@ -354,9 +409,9 @@ Estado: Windows-only, três jobs, sem assinatura/release/matriz.
    idioma, dados de aceite).
 2. **Aceite de EULA no instalador:** Inno `LicenseFile=LICENSE`; opcionalmente
    uma tela na primeira execução.
-3. **Créditos de terceiros:** garantir `licenses/` visível na instalação e citar
-   o **FreeType** (cláusula de publicidade da FTL) na documentação e em
-   *Ajuda → Sobre* — hoje o "Sobre" cita o pypdfium2, **não** o FreeType.
+3. **Créditos de terceiros:** ✅ `licenses/` fica visível na instalação (o
+   instalador copia para `{app}\licenses`) e o **FreeType** (cláusula de
+   publicidade da FTL) é creditado em *Ajuda → Sobre* e no README.
 4. **Marca:** definir "EditePDF" e usá-la nos metadados do `.exe`/instalador e no
    `.desktop`.
 5. **Compatibilidade de licença** já está correta: nenhum componente copyleft;
@@ -396,17 +451,26 @@ Estado: Windows-only, três jobs, sem assinatura/release/matriz.
 - Adicionar o zip portátil ao job `pacote`.
 - Corrigir a verificação de empacotamento (smoke test abrindo um PDF).
 
-**Fase 2 — Instalador Windows (médio)**
-- Variante **onedir** no `.spec` + `COLLECT`.
-- Script **Inno Setup**: per-user/per-machine, atalho, associação `.pdf`
-  (checkbox), `LicenseFile=LICENSE`, `licenses/` visível, desinstalador.
-- `.gitignore`: `Output/`, `*.AppImage`, `*.deb`, `*.tar.gz`.
-- CI gera `EditePDF-Setup-x.y.z.exe`.
+**Fase 2 — Instalador Windows (médio)** — *implementado*
+- ✅ Variante **onedir** no `.spec` (modo `EDITEPDF_MODO`) + `COLLECT`.
+- ✅ Script **Inno Setup** (`instalador/EditePDF.iss`): per-user/per-machine,
+  atalho, associação `.pdf` (checkbox), `LicenseFile=LICENSE`, `licenses/`
+  visível, desinstalador.
+- ✅ `.gitignore`: `instalador/Output/`, `*.AppImage`, `*.deb`, `*.rpm`.
+- ✅ CI (`pacote`): zip portátil + build onedir + `ISCC` →
+  `EditePDF-Setup-x.y.z.exe`.
+- ✅ Compilação validada localmente (Inno Setup 6.7.3) → `EditePDF-Setup-1.0.0.exe`.
+- ⬜ 1ª rodada do CI e teste em VM limpa (instalar/desinstalar de verdade).
 
-**Fase 3 — Assinatura e release (médio)**
-- Adquirir certificado (**Azure Trusted Signing** se houver histórico, senão OV).
-- Assinar `.exe` e instalador (`signtool` + timestamp) no CI.
-- Release automática em tag com artefatos + `SHA256SUMS.txt` + SBOM.
+**Fase 3 — Assinatura e release (médio)** — *implementado*
+- ✅ **Workflow reutilizável** `empacotar.yml`: build + assinatura opcional +
+  `SHA256SUMS.txt` + SBOM; compartilhado por `testes.yml` e `release.yml`.
+- ✅ **Release em tag** (`release.yml`): `gh release create`, confere tag ×
+  versão, `permissions: contents: write`.
+- ✅ **Assinatura** (`signtool` + timestamp RFC 3161) pronta e ligada a dois
+  secrets; **inerte** até o certificado existir.
+- ⬜ Comprar o certificado (**Azure Trusted Signing** se houver histórico, senão
+  OV), criar os secrets e fazer a 1ª release assinada.
 
 **Fase 4 — Linux (médio)**
 - Job Linux na matriz; validar pypdfium2 manylinux (`libpdfium.so`) e Tk embutido.
@@ -441,7 +505,9 @@ Estado: Windows-only, três jobs, sem assinatura/release/matriz.
 
 - `EditePDF.spec`, `pyproject.toml`, `requirements.txt`, `main.py`,
   `executar.bat`
-- `.github/workflows/testes.yml`
-- `licenses/`, `LICENSE`
+- `instalador/EditePDF.iss`
+- `.github/workflows/empacotar.yml` (empacotamento compartilhado),
+  `testes.yml` (CI) e `release.yml` (release em tag)
+- `licenses/`, `LICENSE`, `CHANGELOG.md`
 - `src/editepdf/core/config.py` (caminho de config por SO)
-- `ROADMAP.md` (funcionalidades)
+- `docs/ROADMAP.md` (funcionalidades)

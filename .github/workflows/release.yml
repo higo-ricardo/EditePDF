@@ -1,0 +1,66 @@
+# Release do EditePDF.
+#
+# Dispara quando uma tag v* é empurrada. O CI (testes.yml) valida os commits;
+# aqui o MESMO empacotamento (workflow reutilizável empacotar.yml) vira um
+# Release com os binários, os checksums e o inventário de dependências.
+#
+# Como publicar:
+#   1. atualize __version__ em src/editepdf/__init__.py e o CHANGELOG.md;
+#   2. git tag -a v1.0.0 -m "EditePDF 1.0.0" && git push origin v1.0.0.
+# A tag precisa bater com __version__: o job publicar confere e falha se não
+# bater, para não sair um release com o número errado.
+#
+# Sobre assinatura: nada aqui exige o certificado. Sem os secrets, o release
+# sai sem assinatura (o log avisa). Veja docs/DISTRIBUICAO.md.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+# gh release create precisa poder escrever no repositório.
+permissions:
+  contents: write
+
+jobs:
+  empacotar:
+    uses: ./.github/workflows/empacotar.yml
+    with:
+      # assinar=true + secrets ausentes = aviso e segue. Assim o release já
+      # funciona hoje e assina sozinho quando o certificado for configurado.
+      assinar: true
+    secrets: inherit
+
+  publicar:
+    name: publicar
+    needs: empacotar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Baixar os artefatos
+        uses: actions/download-artifact@v4
+        with:
+          name: EditePDF-win64
+          path: release
+
+      - name: Conferir se a tag bate com a versão
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSAO: ${{ needs.empacotar.outputs.versao }}
+        run: |
+          if [ "${TAG#v}" != "$VERSAO" ]; then
+            echo "::error::a tag $TAG nao bate com a versao $VERSAO do pacote"
+            exit 1
+          fi
+          echo "tag $TAG confere com a versao $VERSAO"
+
+      - name: Publicar o Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" release/* \
+            --title "EditePDF $TAG" \
+            --generate-notes

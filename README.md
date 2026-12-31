@@ -117,6 +117,33 @@ Três observações que só aparecem na hora de empacotar:
   versão, descrição) e usa `assets/editepdf.ico`. Para regerar o ícone a partir
   da arte-mestre: `python assets/gerar_icones.py`.
 
+### Instalador (Windows)
+
+Para distribuir com instalador, o mesmo `.spec` gera uma **pasta** (onedir) em
+vez do arquivo único. A pasta abre mais rápido — não extrai para `%TEMP%` a cada
+uso — e é o que o instalador consome:
+
+```powershell
+$env:EDITEPDF_MODO = "onedir"
+python -m PyInstaller EditePDF.spec --noconfirm --clean   # -> dist\EditePDF\
+
+iscc /DVERSAO=1.0.0 instalador\EditePDF.iss               # -> instalador\Output\
+```
+
+`instalador/EditePDF.iss` é a receita do [Inno Setup](https://jrsoftware.org/isinfo.php):
+instalação por máquina (o padrão) ou por usuário, atalho no Menu Iniciar,
+associação **opcional** de `.pdf`, EULA a partir do próprio `LICENSE`, e
+desinstalador. Como o `.spec`, a receita é versionada e a saída não. O job
+`pacote` do CI monta as duas coisas — o zip portátil e o instalador.
+
+### Publicar uma versão
+
+Ao empurrar uma tag (`v1.0.0`), o GitHub Actions publica um Release com o `.exe`
+portátil, o instalador, os checksums (`SHA256SUMS.txt`) e um inventário de
+dependências. Antes de publicar, ele confere que a tag bate com `__version__`.
+Como ligar a assinatura de código (dois secrets) está em
+`docs/DISTRIBUICAO.md`.
+
 ## Atalhos
 
 | Atalho | Ação |
@@ -145,6 +172,7 @@ A lista completa está no próprio programa, em **Ajuda → Atalhos de teclado**
 main.py                     ponto de entrada
 executar.bat                atalho para abrir sem digitar comandos
 EditePDF.spec               receita do PyInstaller (build do .exe)
+instalador/EditePDF.iss     receita do instalador (Inno Setup)
 assets/                     ícone: arte-mestre, editepdf.ico/.png, gerar_icones.py
 src/editepdf/
   core/

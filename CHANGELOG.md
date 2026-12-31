@@ -43,6 +43,24 @@ programa até o primeiro lançamento. A versão de trabalho é a de
   (Propriedades → Detalhes).
 - **`--autoteste ARQUIVO`**: modo headless que abre o PDF e rasteriza a 1ª
   página, sem criar janela — prova, no CI, que o motor empacotado funciona.
+- **Build em pasta (onedir)**: `EditePDF.spec` ganhou o modo
+  `EDITEPDF_MODO=onedir` (o padrão continua onefile). É a base do instalador;
+  abre mais rápido e não extrai para `%TEMP%` a cada uso.
+- **Instalador Windows (Inno Setup)**: `instalador/EditePDF.iss` — instalação
+  por máquina (padrão) ou por usuário, atalho no Menu Iniciar (e, opcional, na
+  Área de Trabalho), associação **opcional** de `.pdf`, EULA (`LicenseFile`),
+  desinstalador e `licenses/` visível ao lado do executável (Cláusula 8.2).
+- **Distribuição**: o job `pacote` do CI passou a produzir também o **zip
+  portátil** (com `LICENSE` e `licenses/`) e o **instalador** `EditePDF-Setup`.
+- **Release automático**: `.github/workflows/release.yml` publica um Release ao
+  empurrar uma tag `v*`, anexando os binários, `SHA256SUMS.txt` (formato
+  `sha256sum`) e um inventário de dependências; antes de publicar, confere que a
+  tag bate com `__version__`. O empacotamento virou um workflow reutilizável
+  (`empacotar.yml`), compartilhado com o CI — sem passos duplicados.
+- **Assinatura de código (opcional)**: o empacotamento assina o executável
+  portátil, o executável interno e o instalador com `signtool` e timestamp
+  RFC 3161, quando os secrets do certificado existem. Sem eles, os binários saem
+  sem assinatura e o log avisa.
 
 ### Alterado
 

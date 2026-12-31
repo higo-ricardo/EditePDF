@@ -8,7 +8,8 @@
 #   interface  janela real do Tk. Pode falhar no runner, que roda sem
 #              desktop interativo; está como continue-on-error até
 #              confirmarmos. Se passar de forma confiável, tire a marca.
-#   pacote     gera o .exe e guarda como artefato. Pega erro de
+#   pacote     gera os binários (receita em empacotar.yml, compartilhada
+#              com o release) e guarda como artefato. Pega erro de
 #              empacotamento no commit, e não na hora de instalar.
 
 name: testes
@@ -81,53 +82,10 @@ jobs:
 
   pacote:
     name: empacotamento
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
+    # A receita de empacotamento (build, assinatura opcional, checksums, SBOM)
+    # vive em empacotar.yml, compartilhada com o release.yml. Aqui só olhamos
+    # que ela compila — sem assinatura.
+    uses: ./.github/workflows/empacotar.yml
+    with:
+      assinar: false
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.14"
-
-      - name: Instalar dependências
-        run: |
-          python -m pip install -r requirements.txt
-          python -m pip install pyinstaller
-
-      - name: Gerar o .exe
-        run: python -m PyInstaller EditePDF.spec --noconfirm --clean
-
-      - name: Conferir o resultado (smoke test)
-        shell: pwsh
-        run: |
-          $exe = "dist/EditePDF.exe"
-          if (-not (Test-Path $exe)) { throw "dist/EditePDF.exe nao foi gerado" }
-          $mb = [math]::Round((Get-Item $exe).Length / 1MB, 2)
-          Write-Host "EditePDF.exe gerado com $mb MB"
-
-          # Recurso de versao/fabricante (Propriedades -> Detalhes).
-          $vi = (Get-Item $exe).VersionInfo
-          if ([string]::IsNullOrWhiteSpace($vi.ProductVersion)) {
-            throw "o .exe nao tem recurso de versao"
-          }
-          Write-Host "versao: $($vi.ProductVersion) / $($vi.CompanyName)"
-
-          # A verificacao ANTERIOR procurava pdfium.dll em build/ e estava
-          # errada: no formato onefile a DLL viaja DENTRO do pacote e nao
-          # aparece la. A unica prova confiavel e rodar o binario. O app roda
-          # headless com --autoteste (abre o PDF e rasteriza a 1a pagina, sem
-          # janela). Start-Process -Wait e obrigatorio: um .exe console=False
-          # nao e aguardado por "&", e o exit code sairia sempre 0.
-          $p = Start-Process -FilePath $exe `
-            -ArgumentList "--autoteste", "tests/exemplo.pdf" -Wait -PassThru
-          if ($p.ExitCode -ne 0) {
-            throw "autoteste falhou (codigo $($p.ExitCode)): o PDFium nao carregou"
-          }
-          Write-Host "autoteste OK: PDFium carregou e renderizou"
-
-      - name: Guardar o executavel
-        uses: actions/upload-artifact@v4
-        with:
-          name: EditePDF-win64
-          path: dist/EditePDF.exe
-          if-no-files-found: error

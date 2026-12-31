@@ -1,0 +1,248 @@
+# Receita única de empacotamento do Windows.
+#
+# Existe para o CI (testes.yml) e a release (release.yml) não duplicarem passos:
+# os dois chamam este workflow reutilizável. Se um passo de build mudar, muda
+# aqui e vale para os dois — é o mesmo motivo de existir um só EditePDF.spec.
+#
+# A ASSINATURA é opcional. Ela só acontece quando o chamador pede
+# (assinar=true) E o secret do certificado existe. Sem certificado, os binários
+# saem sem assinatura e o log avisa — assim a release funciona enquanto o
+# certificado não é comprado, e passa a assinar sozinha quando o secret existir.
+#
+# Secrets (opcionais):
+#   WINDOWS_CERT_PFX_BASE64  o .pfx do certificado de code signing, em base64
+#   WINDOWS_CERT_PASSWORD    a senha do .pfx
+
+name: empacotar
+
+on:
+  workflow_call:
+    inputs:
+      assinar:
+        description: "Assinar os binarios (exige os secrets do certificado)."
+        type: boolean
+        default: false
+    secrets:
+      WINDOWS_CERT_PFX_BASE64:
+        required: false
+      WINDOWS_CERT_PASSWORD:
+        required: false
+    outputs:
+      versao:
+        description: "Versao lida do executavel (ex.: 1.0.0)."
+        value: ${{ jobs.empacotar.outputs.versao }}
+
+jobs:
+  empacotar:
+    name: windows
+    runs-on: windows-latest
+    outputs:
+      versao: ${{ steps.versao.outputs.versao }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller
+
+      # O --clean limpa cache/build, mas NAO a pasta dist/. Por isso o portatil
+      # (dist/EditePDF.exe) e a pasta do instalador (dist/EditePDF/) convivem.
+
+      - name: Portátil (onefile)
+        run: python -m PyInstaller EditePDF.spec --noconfirm --clean
+
+      - name: Conferir o .exe (smoke test)
+        id: versao
+        shell: pwsh
+        run: |
+          $exe = "dist/EditePDF.exe"
+          if (-not (Test-Path $exe)) { throw "dist/EditePDF.exe nao foi gerado" }
+          Write-Host ("EditePDF.exe: {0:N2} MB" -f ((Get-Item $exe).Length / 1MB))
+
+          # Recurso de versao/fabricante (Propriedades -> Detalhes).
+          $vi = (Get-Item $exe).VersionInfo
+          if ([string]::IsNullOrWhiteSpace($vi.ProductVersion)) {
+            throw "o .exe nao tem recurso de versao"
+          }
+          Write-Host "versao: $($vi.ProductVersion) / $($vi.CompanyName)"
+          "versao=$($vi.ProductVersion)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "versao=$($vi.ProductVersion)" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+          # A unica prova de que o motor entrou e rodar o binario. O app roda
+          # headless com --autoteste (abre o PDF e rasteriza a 1a pagina, sem
+          # janela). Start-Process -Wait e obrigatorio: um .exe console=False
+          # nao e aguardado por "&", e o exit code sairia sempre 0.
+          $p = Start-Process -FilePath $exe `
+            -ArgumentList "--autoteste", "tests/exemplo.pdf" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            throw "autoteste falhou (codigo $($p.ExitCode)): o PDFium nao carregou"
+          }
+          Write-Host "autoteste OK: PDFium carregou e renderizou"
+
+      - name: Preparar a assinatura
+        id: assinatura
+        shell: pwsh
+        env:
+          QUER_ASSINAR: ${{ inputs.assinar }}
+          PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_SENHA: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $assinar = $false
+          if ($env:QUER_ASSINAR -eq "true") {
+            if ([string]::IsNullOrWhiteSpace($env:PFX_B64)) {
+              Write-Host "::warning::assinatura pedida, mas WINDOWS_CERT_PFX_BASE64 nao esta definido; gerando SEM assinatura"
+            } else {
+              $pfx = Join-Path $env:RUNNER_TEMP "editepdf.pfx"
+              [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+              "PFX_PATH=$pfx" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+              "PFX_SENHA=$env:PFX_SENHA" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+              # O signtool vem no Windows SDK, presente no runner; procuramos
+              # no PATH e, se preciso, na pasta do SDK.
+              $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+              if (-not $signtool) {
+                $signtool = Get-ChildItem `
+                  "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" `
+                  -ErrorAction SilentlyContinue |
+                  Sort-Object FullName -Descending |
+                  Select-Object -First 1 -ExpandProperty FullName
+              }
+              if (-not $signtool) { throw "signtool.exe nao encontrado para assinar" }
+              "SIGNTOOL=$signtool" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+              Write-Host "assinatura ativa (certificado + $signtool)"
+              $assinar = $true
+            }
+          } else {
+            Write-Host "assinatura nao pedida; binarios sairao sem assinatura"
+          }
+          "assinar=$($assinar.ToString().ToLower())" |
+            Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+      # A assinatura do portatil vem ANTES do zip: o .exe assinado e o que vai
+      # dentro do arquivo baixado.
+      - name: Assinar o executável portátil
+        if: steps.assinatura.outputs.assinar == 'true'
+        shell: pwsh
+        run: |
+          & $env:SIGNTOOL sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com `
+            /f $env:PFX_PATH /p $env:PFX_SENHA dist\EditePDF.exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool falhou no portatil ($LASTEXITCODE)" }
+
+      - name: Zip portátil
+        shell: pwsh
+        run: |
+          # O zip leva, alem do .exe, o LICENSE e a pasta licenses/ (Clausula
+          # 8.2): quem recebe o portatil tambem tem as licencas ao lado.
+          $stage = Join-Path $env:RUNNER_TEMP "portatil"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item dist/EditePDF.exe $stage
+          Copy-Item LICENSE $stage
+          Copy-Item -Recurse licenses (Join-Path $stage "licenses")
+          Compress-Archive -Path (Join-Path $stage "*") `
+            -DestinationPath "dist/EditePDF-$env:versao-win64-portatil.zip" -Force
+          Write-Host "zip: dist/EditePDF-$env:versao-win64-portatil.zip"
+
+      - name: Pasta (onedir) para o instalador
+        shell: pwsh
+        run: |
+          $env:EDITEPDF_MODO = "onedir"
+          python -m PyInstaller EditePDF.spec --noconfirm --clean
+          if (-not (Test-Path "dist/EditePDF/EditePDF.exe")) {
+            throw "dist/EditePDF/EditePDF.exe nao foi gerado"
+          }
+
+      # Assinar o .exe interno antes de gerar o instalador: o instalador embute
+      # esse mesmo arquivo.
+      - name: Assinar o executável da pasta
+        if: steps.assinatura.outputs.assinar == 'true'
+        shell: pwsh
+        run: |
+          & $env:SIGNTOOL sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com `
+            /f $env:PFX_PATH /p $env:PFX_SENHA dist\EditePDF\EditePDF.exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool falhou no onedir ($LASTEXITCODE)" }
+
+      - name: Instalar o Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Compilar o instalador
+        shell: pwsh
+        run: |
+          # O ISCC vem do pacote choco. O caminho varia (Program Files (x86) e
+          # o padrao, mas ha instalacoes por usuario), entao procuramos nos
+          # locais conhecidos antes de desistir. A versao 6.x do choco e recente
+          # o bastante para os identificadores de arquitetura usados no .iss.
+          $candidatos = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidatos | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe nao encontrado" }
+          Write-Host "ISCC: $iscc"
+          & $iscc "/DVERSAO=$env:versao" "instalador\EditePDF.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC falhou (codigo $LASTEXITCODE)" }
+
+      - name: Assinar o instalador
+        if: steps.assinatura.outputs.assinar == 'true'
+        shell: pwsh
+        run: |
+          & $env:SIGNTOOL sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com `
+            /f $env:PFX_PATH /p $env:PFX_SENHA `
+            "instalador\Output\EditePDF-Setup-$env:versao.exe"
+          if ($LASTEXITCODE -ne 0) { throw "signtool falhou no instalador ($LASTEXITCODE)" }
+
+      - name: Montar a pasta de release (checksums + SBOM)
+        shell: pwsh
+        run: |
+          $dest = "dist/release"
+          Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+
+          # So o que vai para o cliente. Os binarios so entram aqui depois de
+          # ja assinados (ou nao), para o checksum refletir o arquivo final.
+          Copy-Item "dist/EditePDF.exe" $dest
+          Copy-Item "dist/EditePDF-$env:versao-win64-portatil.zip" $dest
+          Copy-Item "instalador/Output/EditePDF-Setup-$env:versao.exe" $dest
+          Copy-Item "LICENSE" $dest
+
+          # Inventario leve das dependencias de runtime (nome, versao, licenca
+          # declarada). Os textos completos das licencas vao em licenses/, no
+          # zip. Sem ferramenta externa: so a biblioteca padrao do Python.
+          # Os binarios do motor (o antigo pacote pypdfium2_raw) vem dentro do
+          # proprio wheel do pypdfium2 na versao atual, entao nao sao listados.
+          $codigo = @'
+          import importlib.metadata as md
+          for nome in ("pypdfium2", "Pillow"):
+              try:
+                  d = md.distribution(nome)
+              except md.PackageNotFoundError:
+                  continue
+              texto = (d.metadata.get("License")
+                       or d.metadata.get("License-Expression") or "")
+              licenca = texto.strip().splitlines()[0] if texto.strip() else "ver licenses/"
+              print(f"{nome}=={d.version} | {licenca}")
+          '@
+          $codigo | python - | Out-File -Encoding utf8 (Join-Path $dest "SBOM-dependencias.txt")
+
+          # SHA256 no formato do sha256sum (minusculo, dois espacos), para o
+          # arquivo valer tanto aqui quanto numa verificacao em Linux.
+          Get-ChildItem $dest -File |
+            Where-Object { $_.Name -ne "SHA256SUMS.txt" } |
+            Sort-Object Name |
+            ForEach-Object {
+              "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower(), $_.Name
+            } | Out-File -Encoding ascii (Join-Path $dest "SHA256SUMS.txt")
+
+          Get-ChildItem $dest | Format-Table Name, Length
+
+      - name: Guardar os artefatos
+        uses: actions/upload-artifact@v4
+        with:
+          name: EditePDF-win64
+          path: dist/release/*
+          if-no-files-found: error

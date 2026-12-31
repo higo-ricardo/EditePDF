@@ -48,6 +48,15 @@ pip-wheel-metadata/
 *.appx
 *.msixbundle
 
+# Instalador Inno Setup (instalador/EditePDF.iss). A receita e versionada; a
+# saida, nao — como build/ e dist/.
+instalador/Output/
+
+# Pacotes de Linux (fase futura: AppImage, .deb/.rpm, tarball de distribuicao).
+*.AppImage
+*.deb
+*.rpm
+
 # --------------------------------------------------------------------------- #
 # Ambientes virtuais
 # --------------------------------------------------------------------------- #
